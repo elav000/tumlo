@@ -402,6 +402,8 @@ pub struct NowPlaying {
     pub subtitle: String,
     pub album_name: String,
     pub album_id: Option<String>,
+    /// Reported media format when the provider exposes it.
+    pub audio_format: Option<AudioFormat>,
     pub show_id: Option<String>,
     pub art_url: Option<String>,
     pub art_small: Option<String>,
@@ -422,95 +424,10 @@ pub struct NowPlaying {
     pub resuming: bool,
 }
 
-/// A timer lasts for this app session only. Track-end timers follow playback
-/// position, so pausing and seeking adjust their deadline.
-#[derive(Clone, Debug)]
-pub(crate) enum SleepTimer {
-    Deadline(Instant),
-    Track {
-        uri: String,
-        sequence: Option<u64>,
-        end: Option<Instant>,
-    },
-}
-
-fn advance_sleep_timer(
-    timer: SleepTimer,
-    now: Instant,
-    playback: Option<&NowPlaying>,
-    current_sequence: Option<u64>,
-) -> (Option<SleepTimer>, bool) {
-    match timer {
-        SleepTimer::Deadline(end) if now >= end => (None, true),
-        SleepTimer::Deadline(end) => (Some(SleepTimer::Deadline(end)), false),
-        SleepTimer::Track { uri, sequence, end } => match playback {
-            None => (
-                Some(SleepTimer::Track {
-                    uri,
-                    sequence,
-                    end: None,
-                }),
-                false,
-            ),
-            Some(track)
-                if track.uri != uri
-                    || sequence.zip(current_sequence).is_some_and(|(a, b)| a != b) =>
-            {
-                // A transition at the predicted end has already started the
-                // next song. A change earlier than that cancels the timer.
-                (
-                    None,
-                    end.is_some_and(|end| {
-                        end.saturating_duration_since(now) <= Duration::from_millis(250)
-                    }),
-                )
-            }
-            Some(track) if track.loading => (Some(SleepTimer::Track { uri, sequence, end }), false),
-            Some(track) if !track.playing || track.duration_ms == 0 => (
-                Some(SleepTimer::Track {
-                    uri,
-                    sequence: sequence.or(current_sequence),
-                    end: None,
-                }),
-                false,
-            ),
-            Some(track) => {
-                let remaining = track.duration_ms.saturating_sub(track.position_ms);
-                // A remote Repeat One can report the same URI near position
-                // zero before we inspect the old deadline. Its position should
-                // be no further into the new play than the time past that end.
-                let remote_repeat_at_end = !track.local
-                    && track.repeat == RepeatMode::Track
-                    && end.is_some_and(|end| {
-                        now.checked_duration_since(end).is_some_and(|past_end| {
-                            u128::from(track.position_ms) <= past_end.as_millis()
-                        })
-                    });
-                if remaining == 0 || remote_repeat_at_end {
-                    (None, true)
-                } else {
-                    let end = now + Duration::from_millis(u64::from(remaining));
-                    (
-                        Some(SleepTimer::Track {
-                            uri,
-                            sequence: sequence.or(current_sequence),
-                            end: Some(end),
-                        }),
-                        false,
-                    )
-                }
-            }
-        },
-    }
-}
-
-fn sleep_track_wait(end: Instant, now: Instant, loading: bool) -> Duration {
-    let wait = end.saturating_duration_since(now);
-    if loading && wait.is_zero() {
-        Duration::from_millis(250)
-    } else {
-        wait
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AudioFormat {
+    pub bitrate_kbps: Option<u32>,
+    pub sample_rate_hz: Option<u32>,
 }
 
 /// What Soloist's state does to the window: see `App::soloist_view`.
@@ -3078,8 +2995,8 @@ impl App {
                 album_name: track.album.clone(),
                 album_id: cached
                     .and_then(|cached| cached.album.as_ref())
-                    .map(|album| album.id.clone())
-                    .filter(|id| !id.is_empty()),
+                    .map(|album| album.id.clone()),
+                audio_format: None,
                 show_id: None,
                 art_url: track.art_url.clone().or_else(|| self.local_art(&track.uri)),
                 art_small: track
@@ -3208,6 +3125,7 @@ impl App {
             artists,
             album_name,
             album_id,
+            audio_format: None,
             show_id,
             art_url: self.item_image(item, 640),
             art_small: self.item_image(item, 64),
@@ -3259,6 +3177,7 @@ impl App {
                 .map(|album| album.name.clone())
                 .unwrap_or_default(),
             album_id: track.album.as_ref().map(|album| album.id.clone()),
+            audio_format: None,
             show_id: None,
             art_url: track.image(640).map(str::to_string),
             art_small: track.image(64).map(str::to_string),
@@ -26964,6 +26883,7 @@ mod tests {
             subtitle: String::new(),
             album_name: String::new(),
             album_id: None,
+            audio_format: None,
             show_id: None,
             art_url: None,
             art_small: None,
@@ -48540,6 +48460,7 @@ mod tests {
                 subtitle: String::new(),
                 album_name: String::new(),
                 album_id: None,
+                audio_format: None,
                 show_id: None,
                 art_url: None,
                 art_small: None,
