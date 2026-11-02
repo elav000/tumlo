@@ -1071,8 +1071,8 @@ pub(crate) const MIXER_MEDIA_NAME: &str = "Spotify playback";
 /// once at startup, before any output is listed or opened.
 pub fn name_in_mixers() {
     let _ = fastframe_audio::set_app_info(fastframe_audio::AppInfo {
-        name: MIXER_APP_NAME.to_owned(),
-        icon: Some(MIXER_ICON_NAME.to_owned()),
+        name: crate::brand::PRODUCT_NAME.to_owned(),
+        icon: Some(crate::brand::PRODUCT_SLUG.to_owned()),
     });
 }
 
