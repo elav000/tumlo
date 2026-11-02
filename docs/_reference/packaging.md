@@ -4,7 +4,7 @@ description: Shared packaging automation and application-specific release defini
 nav_order: 20
 ---
 
-Spotifast keeps release asset definitions, nFPM configuration and native AUR and
+Tumlo keeps release asset definitions, nFPM configuration and native AUR and
 Homebrew templates in `native-packages.yaml` and `packaging/`. Common automation comes from the pinned
 [native-packages](https://github.com/crmne/native-packages) gem, installed with `gem install native-packages --version 0.16.1`.
 
@@ -27,7 +27,7 @@ Leap 16 on amd64 and arm64, and Arch on amd64, including the GUI libraries
 loaded at runtime. They do not exercise desktop rendering or
 Spotify playback. Release checks run after the packages are attached.
 
-On main, after 0.8.0, Linux launcher and icon filenames use Spotifast, as does
+On main, after 0.8.0, Linux launcher and icon filenames use Tumlo, as does
 the application's window identity. Historical release fixtures retain their
 original matching filenames and window class because their binaries are
 unchanged. Packaging regressions cover current and historical inputs;
@@ -45,7 +45,7 @@ and Start menu entry, with one entry under installed apps and settings kept.
 
 If the installed `spotifast.exe` is running, uninstalling removes nothing until
 it is closed. The package asks whether to close it (Yes), check again once you
-have quit it (No) or cancel; the setup program offers Retry, Close Spotifast or
+have quit it (No) or cancel; the setup program offers Retry, Close Tumlo or
 Cancel. Closing ends the installed copy immediately, so unsaved changes may be
 lost. A silent uninstall stops without removing files, while a silent update
 closes the installed copy first. A portable copy elsewhere is never closed and
