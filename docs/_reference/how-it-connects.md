@@ -269,6 +269,10 @@ song whose audio does not arrive is skipped as before.
   memory; Spotifast owns persistence. The Flatpak has no access to the
   shared keyring: it seals each grant in its state folder with a key that
   the Secret portal keeps for Spotifast alone.
+  A native permission prompt can keep one of these reads open longer than the
+  app waits for it. After the prompt is approved and the window becomes active
+  again, Spotifast retries only the timed-out reads, so an existing sign-in is
+  restored without another browser approval.
   Version 0.7.1 still uses the older unencrypted files.
   See [migration, sign-out, and storage protection](/settings-and-files/).
 - Downloaded audio and artwork, in the cache directory, within the budget
