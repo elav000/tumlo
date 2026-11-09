@@ -779,7 +779,7 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
             gettext(app.locale, "Shuffle"),
         )
     });
-    if shuffle_button.clicked() && now.is_none_or(|now| now.stamp.provider() == crate::provider::Provider::Spotify) {
+    if shuffle_button.clicked() && app.active_provider_can_shuffle() {
         app.actions.push(Action::ToggleShuffle);
     }
 
