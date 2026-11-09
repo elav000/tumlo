@@ -1164,6 +1164,7 @@ pub struct Toast {
 /// Actions emitted while drawing and applied afterward to avoid borrow conflicts.
 #[derive(Clone, Debug)]
 pub enum Action {
+    RefreshCombinedHome,
     OpenCatalogResult(crate::provider::CatalogDestination),
     AddProviderPlaylist {
         playlist: crate::provider::ItemReference,
