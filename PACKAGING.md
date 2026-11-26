@@ -149,6 +149,17 @@ immutable workflow reference, and the gem installation pins in the release and
 CI workflows together.
 Applications need no packaging Gemfile, lockfile or Ruby wrapper.
 
+## Local macOS signing
+
+When rebuilding on the same Mac, use the same code-signing identity so macOS
+can recognize the updated app when it accesses Keychain. Record the
+certificate fingerprint for this checkout with
+`git config --local tumlo.macos-signing-identity FINGERPRINT`. The private key
+stays in Keychain. `packaging/macos/bundle.sh` uses that identity for local
+builds, and `CODESIGN_IDENTITY` still selects Developer ID signing for
+distribution. Switching from an ad-hoc signature may require approving access
+to old entries once.
+
 ## Automatic macOS notarization
 
 The macOS release job builds the app first, then selects
