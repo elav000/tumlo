@@ -65,6 +65,10 @@ pub enum View {
 }
 
 impl View {
+    pub fn appends_pages(&self) -> bool {
+        self.is_detail() || matches!(self, Self::Albums { .. })
+    }
+
     pub fn is_detail(&self) -> bool {
         matches!(
             self,
@@ -376,6 +380,14 @@ pub struct CombinedLibrary {
     pub sources: Vec<CombinedLibrarySource>,
 }
 
+struct AlbumGrid {
+    source: Source,
+    view: View,
+    rows: Rows,
+    filter: String,
+    cached: bool,
+}
+
 pub struct Browser {
     pub enabled: bool,
     pub provider: Provider,
@@ -399,7 +411,8 @@ pub struct Browser {
     cache_bypass_generation: Option<u64>,
     pub error: Option<String>,
     pub start: u32,
-    detail_page_start: Option<u32>,
+    pending_page_start: Option<u32>,
+    album_grid: Option<AlbumGrid>,
     pub filter: String,
     pub reporter: super::reporting::Reporter,
     pub report_error: Option<String>,
@@ -489,7 +502,8 @@ impl Browser {
             cache_bypass_generation: None,
             error: None,
             start: 0,
-            detail_page_start: None,
+            pending_page_start: None,
+            album_grid: None,
             filter: String::new(),
             reporter: super::reporting::Reporter::default(),
             report_error: None,
@@ -1061,8 +1075,12 @@ impl Browser {
             }
             Reply::Pending => self.poll_at = Some(Instant::now() + Duration::from_secs(5)),
             Reply::Connected(source) => {
-                if self.source.as_ref().map(|saved| &saved.id) != Some(&source.id) {
-                    self.clear_recent();
+                if self
+                    .source
+                    .as_ref()
+                    .is_some_and(|saved| !saved.same_identity(&source))
+                {
+                    self.reset_for_server_switch();
                 }
                 self.source = Some(source);
                 if let Some(source) = self.source.clone() {
@@ -1086,7 +1104,7 @@ impl Browser {
                 if !cached {
                     self.cache_bypass_generation = None;
                 }
-                if let Some(expected) = self.detail_page_start {
+                if let Some(expected) = self.pending_page_start {
                     if let (
                         Some(Rows::Items {
                             items: current,
@@ -1098,15 +1116,15 @@ impl Browser {
                             start,
                             total,
                         },
-                    ) = (&self.rows, &mut rows)
+                    ) = (&mut self.rows, &mut rows)
                         && *start == expected
                         && current.len() >= expected as usize
                         && (!items.is_empty() || expected >= *total)
                     {
-                        let mut combined = current[..expected as usize].to_vec();
-                        combined.append(items);
+                        current.truncate(expected as usize);
+                        current.append(items);
                         rows = Rows::Items {
-                            items: combined,
+                            items: std::mem::take(current),
                             start: 0,
                             total: *total,
                         };
@@ -1114,13 +1132,13 @@ impl Browser {
                         if cached {
                             return;
                         }
-                        self.detail_page_start = None;
+                        self.pending_page_start = None;
                         self.busy = false;
                         self.error = Some("Jellyfin returned an unexpected page.".into());
                         return;
                     }
                     if !cached {
-                        self.detail_page_start = None;
+                        self.pending_page_start = None;
                     }
                 }
                 if let Some(item) = context_item {
@@ -1156,7 +1174,7 @@ impl Browser {
             }
             Reply::Error(error) => {
                 self.cache_bypass_generation = None;
-                self.detail_page_start = None;
+                self.pending_page_start = None;
                 self.play_album = None;
                 self.error = Some(error);
                 self.busy = false;
@@ -1532,6 +1550,7 @@ impl Browser {
         self.album = None;
         self.advance();
         self.rows = None;
+        self.album_grid = None;
         self.view = View::Libraries;
         self.history = vec![(View::Libraries, 0)];
         self.history_index = 0;
@@ -1597,6 +1616,7 @@ impl Browser {
     fn reset_for_server_switch(&mut self) {
         self.clear_recent();
         self.rows = None;
+        self.album_grid = None;
         self.catalog_generation.fetch_add(1, Ordering::SeqCst);
         self.catalog = Catalog::default();
         self.libraries.clear();
@@ -1697,8 +1717,8 @@ impl Browser {
     }
 
     fn load_view(&mut self, view: View, start: u32, proxy: &ProxyConfig) {
-        let start = if view.is_detail() { 0 } else { start };
-        self.detail_page_start = None;
+        let start = if view.appends_pages() { 0 } else { start };
+        self.pending_page_start = None;
         self.play_album = None;
         if let View::Search { kind, .. } = &view {
             self.search_kind = *kind;
@@ -1755,6 +1775,27 @@ impl Browser {
         } else {
             self.album = None;
         }
+        let restored_grid = self.album_grid.take_if(|grid| {
+            !same
+                && grid.view == view
+                && self
+                    .source
+                    .as_ref()
+                    .is_some_and(|source| source.same_identity(&grid.source))
+        });
+        if !same
+            && matches!(self.view, View::Albums { .. })
+            && let Some(source) = self.source.clone()
+            && let Some(rows @ Rows::Items { start: 0, .. }) = self.rows.take()
+        {
+            self.album_grid = Some(AlbumGrid {
+                source,
+                view: self.view.clone(),
+                rows,
+                filter: std::mem::take(&mut self.filter),
+                cached: self.cached,
+            });
+        }
         self.advance();
         if !same {
             self.rows = None;
@@ -1762,6 +1803,14 @@ impl Browser {
         }
         self.view = view.clone();
         self.start = start;
+        if let Some(grid) = restored_grid {
+            self.rows = Some(grid.rows);
+            self.filter = grid.filter;
+            self.cached = grid.cached;
+            self.busy = false;
+            self.data_revision = self.data_revision.wrapping_add(1);
+            return;
+        }
         self.busy = !matches!(&view, View::Settings)
             && !matches!(&view, View::Search { term, .. } if term.is_empty());
         if self.busy {
@@ -1769,8 +1818,8 @@ impl Browser {
         }
     }
 
-    fn load_more_detail(&mut self, view: View, expected: u32, proxy: &ProxyConfig) {
-        if self.busy || self.view != view || !view.is_detail() {
+    fn load_more_page(&mut self, view: View, expected: u32, proxy: &ProxyConfig) {
+        if self.busy || self.view != view || !view.appends_pages() {
             return;
         }
         let Some(Rows::Items {
@@ -1785,7 +1834,7 @@ impl Browser {
             return;
         }
         self.advance();
-        self.detail_page_start = Some(expected);
+        self.pending_page_start = Some(expected);
         self.busy = true;
         self.send(
             proxy,
@@ -1804,7 +1853,7 @@ impl Browser {
     fn advance(&mut self) {
         self.cache_bypass_generation = None;
         self.generation.fetch_add(1, Ordering::SeqCst);
-        self.detail_page_start = None;
+        self.pending_page_start = None;
         self.error = None;
         self.clear_challenge();
     }
@@ -1853,7 +1902,8 @@ pub enum BrowserAction {
         view: View,
         start: u32,
     },
-    LoadMoreDetail {
+    LoadMorePage {
+        source: Source,
         view: View,
         expected: u32,
     },
@@ -2317,9 +2367,21 @@ impl crate::app::App {
                 self.jellyfin
                     .browse(view, start, &self.applied_jellyfin_proxy())
             }
-            BrowserAction::LoadMoreDetail { view, expected } => {
-                self.jellyfin
-                    .load_more_detail(view, expected, &self.applied_jellyfin_proxy())
+            BrowserAction::LoadMorePage {
+                source,
+                view,
+                expected,
+            } => {
+                if self.jellyfin_selected()
+                    && self
+                        .jellyfin
+                        .source
+                        .as_ref()
+                        .is_some_and(|current| current.same_identity(&source))
+                {
+                    self.jellyfin
+                        .load_more_page(view, expected, &self.applied_jellyfin_proxy());
+                }
             }
             BrowserAction::LoadRecent { reload } => self
                 .jellyfin
@@ -2639,7 +2701,7 @@ mod tests {
             start: 0,
             total: 2,
         });
-        model.load_more_detail(view.clone(), 1, &ProxyConfig::Off);
+        model.load_more_page(view.clone(), 1, &ProxyConfig::Off);
         assert!(model.busy);
         model.apply(
             Reply::Data {
@@ -2688,8 +2750,86 @@ mod tests {
             ["first", "live"]
         );
         assert!(!model.busy);
-        model.load_more_detail(view, 1, &ProxyConfig::Off);
+        model.load_more_page(view, 1, &ProxyConfig::Off);
         assert!(!model.busy, "a stale action must not fetch another page");
+    }
+
+    #[test]
+    fn library_album_pages_append_and_survive_back_navigation() {
+        let mut model = model();
+        let view = model.view.clone();
+        let Some(Rows::Items { items, total, .. }) = &mut model.rows else {
+            panic!("missing library albums");
+        };
+        let expected = items.len() as u32;
+        *total = expected + 1;
+        let first = items[0].id.clone();
+        let mut last = items[0].clone();
+        last.id = "next-page-album".into();
+        let history = model.history.clone();
+
+        model.load_more_page(view.clone(), expected, &ProxyConfig::Off);
+        assert!(model.busy);
+        model.apply(
+            Reply::Error("Could not load the page".into()),
+            &ProxyConfig::Off,
+        );
+        assert_eq!(model.history, history);
+        assert!(
+            matches!(&model.rows, Some(Rows::Items { items, .. }) if items.len() == expected as usize)
+        );
+
+        model.load_more_page(view.clone(), expected, &ProxyConfig::Off);
+        model.apply(
+            Reply::Data {
+                rows: Rows::Items {
+                    items: vec![last],
+                    start: expected,
+                    total: expected + 1,
+                },
+                context_item: None,
+                cached: false,
+            },
+            &ProxyConfig::Off,
+        );
+        assert_eq!(model.history, history);
+        assert!(!model.busy);
+        model.browse(
+            View::Tracks {
+                library_id: "music1".into(),
+                library_name: "My music".into(),
+                album_id: first.clone(),
+                name: "Fragments".into(),
+            },
+            0,
+            &ProxyConfig::Off,
+        );
+        model.navigate_history(true, &ProxyConfig::Off);
+
+        assert_eq!(model.view, view);
+        assert!(!model.busy);
+        assert!(
+            matches!(&model.rows, Some(Rows::Items { items, start: 0, .. })
+            if items.len() == expected as usize + 1 && items[0].id == first && items.last().unwrap().id == "next-page-album")
+        );
+    }
+
+    #[test]
+    fn connecting_another_account_discards_the_previous_album_grid() {
+        let mut model = model();
+        model.browse(View::Settings, 0, &ProxyConfig::Off);
+        assert!(model.album_grid.is_some());
+
+        let mut source = model.source.clone().unwrap();
+        source.id = "other-source".into();
+        source.user_id = "other-user".into();
+        model.apply(Reply::Connected(source.clone()), &ProxyConfig::Off);
+
+        assert_eq!(model.source, Some(source));
+        assert!(model.album_grid.is_none());
+        assert!(model.catalog.items.is_empty());
+        assert!(model.libraries.is_empty());
+        assert_eq!(model.history, [(View::Libraries, 0)]);
     }
 
     #[test]
