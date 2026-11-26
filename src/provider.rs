@@ -591,14 +591,17 @@ impl crate::app::App {
         }
     }
 
-    /// Pagination capability for the selected provider's detail view.
-    pub fn provider_detail_pagination(&self) -> Option<DetailPagination> {
-        use crate::jellyfin::browser::{BrowserAction, Rows};
+    /// Pagination capability for the selected provider's appendable page.
+    pub fn provider_page_pagination(&self) -> Option<DetailPagination> {
+        use crate::jellyfin::browser::{BrowserAction, Rows, View};
         let view = &self.jellyfin.view;
-        if !self.jellyfin_selected() || !view.is_detail() {
+        if !self.jellyfin_selected() || !view.appends_pages() {
             return None;
         }
-        let mode = if view.is_tracks() {
+        let source = self.jellyfin.source.as_ref()?;
+        let mode = if view.is_tracks()
+            || (matches!(view, View::Albums { .. }) && self.jellyfin.filter.trim().is_empty())
+        {
             DetailLoadMode::Scroll
         } else {
             DetailLoadMode::Button
@@ -610,7 +613,8 @@ impl crate::app::App {
                 total,
             }) if !self.jellyfin.busy && !items.is_empty() && (items.len() as u32) < *total => {
                 Some(crate::model::Action::Jellyfin(
-                    BrowserAction::LoadMoreDetail {
+                    BrowserAction::LoadMorePage {
+                        source: source.clone(),
                         view: view.clone(),
                         expected: items.len() as u32,
                     },

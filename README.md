@@ -9,6 +9,10 @@ This fork adds Jellyfin as a provider alongside Spotify. When Tumlo reopens in
 configured Spotify player prepare in the background. Play resumes your saved
 Spotify track once Soloist is ready. Jellyfin identifies the client as Tumlo,
 and macOS saves Spotify and Jellyfin credentials under `me.lavenderfarms.tumlo`.
+
+Jellyfin music libraries load more albums as you scroll. Search shows browsable
+albums or music libraries until you type a query.
+
 See the [roadmap](ROADMAP.md) for the current status.
 
 In Jellyfin, use a track, album, or playlist menu to download original audio or

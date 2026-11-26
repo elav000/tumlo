@@ -3871,16 +3871,15 @@ fn palette_of(app: &App) -> Palette {
 }
 
 fn catalog_matches(item: &crate::jellyfin::Item, filter: &str) -> bool {
-    let filter = filter.trim().to_lowercase();
     item.name
         .as_deref()
         .unwrap_or_default()
         .to_lowercase()
-        .contains(&filter)
+        .contains(filter)
         || item
             .artists
             .iter()
-            .any(|artist| artist.to_lowercase().contains(&filter))
+            .any(|artist| artist.to_lowercase().contains(filter))
 }
 
 /// The Offline catalog supplies rows to the same Library and detail widgets.
@@ -4041,7 +4040,6 @@ pub fn provider(app: &mut App, ui: &mut egui::Ui) {
         catalog::{Kind, Query},
     };
     let view = app.jellyfin.view.clone();
-    let rows = app.jellyfin.rows.clone();
     let Some(source) = app.jellyfin.source.clone() else {
         return;
     };
@@ -4099,7 +4097,7 @@ pub fn provider(app: &mut App, ui: &mut egui::Ui) {
                     ..
                 }
         )
-        && let Some(Rows::Items { items, total, .. }) = &rows
+        && let Some(Rows::Items { items, total, .. }) = &app.jellyfin.rows
     {
         let downloaded: std::collections::HashSet<&str> = app
             .jellyfin
@@ -4130,13 +4128,18 @@ pub fn provider(app: &mut App, ui: &mut egui::Ui) {
     if let Some(error) = app.jellyfin.edit_error.clone() {
         widgets::error_row(ui, app, &error, None);
     }
+    if matches!(view, View::Albums { .. }) && matches!(app.jellyfin.rows, Some(Rows::Items { .. }))
+    {
+        provider_album_grid(app, ui);
+        return;
+    }
     if app.jellyfin.busy {
         widgets::loading_row(ui, &app.palette, app.locale);
     }
     if let Some(error) = app.jellyfin.error.clone() {
         widgets::error_row(ui, app, &error, None);
     }
-    match rows {
+    match app.jellyfin.rows.clone() {
         Some(Rows::Libraries(libraries)) => {
             theme::section_title(ui, &app.palette, "Music libraries");
             let cards = jellyfin_library_cards(&source, &libraries);
@@ -4197,14 +4200,15 @@ pub fn provider(app: &mut App, ui: &mut egui::Ui) {
                     } => *kind,
                     _ => Kind::Album,
                 };
+                let filter = app.jellyfin.filter.trim().to_lowercase();
                 let cards: Vec<_> = items
                     .iter()
-                    .filter(|item| catalog_matches(item, &app.jellyfin.filter))
+                    .filter(|item| filter.is_empty() || catalog_matches(item, &filter))
                     .map(|item| app.jellyfin_library_item(item, kind))
                     .collect();
                 super::library::item_grid(app, ui, &cards);
             }
-            if let Some(pagination) = app.provider_detail_pagination() {
+            if let Some(pagination) = app.provider_page_pagination() {
                 widgets::detail_pagination(ui, app, pagination);
             } else {
                 provider_paging(app, ui, view, start, items.len(), total);
@@ -4212,6 +4216,89 @@ pub fn provider(app: &mut App, ui: &mut egui::Ui) {
         }
         _ => {}
     }
+}
+
+fn provider_album_grid(app: &mut App, ui: &mut egui::Ui) {
+    use crate::jellyfin::browser::Rows;
+    let Some(Rows::Items { items, .. }) = &app.jellyfin.rows else {
+        return;
+    };
+    let filter = app.jellyfin.filter.trim().to_lowercase();
+    let matches = (!filter.is_empty()).then(|| {
+        items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| catalog_matches(item, &filter).then_some(index))
+            .collect::<Vec<_>>()
+    });
+    let count = matches.as_ref().map_or(items.len(), Vec::len);
+    jellyfin_album_cards(app, ui, count, |app, index| {
+        let Rows::Items { items, .. } = app.jellyfin.rows.as_ref()? else {
+            return None;
+        };
+        items.get(matches.as_ref().map_or(index, |matches| matches[index]))
+    });
+    if app.jellyfin.busy {
+        widgets::loading_row(ui, &app.palette, app.locale);
+    }
+    if let Some(error) = app.jellyfin.error.clone() {
+        widgets::error_row(ui, app, &error, None);
+    }
+    if let Some(pagination) = app.provider_page_pagination() {
+        widgets::detail_pagination(ui, app, pagination);
+    }
+}
+
+fn jellyfin_album_cards(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    count: usize,
+    album_at: impl Fn(&App, usize) -> Option<&crate::jellyfin::Item>,
+) {
+    let height = widgets::card_row_height(ui);
+    widgets::virtual_wrapped_cards(ui, count, height, |ui, index| {
+        if let Some(album) = album_at(app, index) {
+            let card = app.jellyfin_library_item(album, crate::jellyfin::catalog::Kind::Album);
+            super::library::item_card(app, ui, &card);
+        }
+    });
+}
+
+pub(super) fn jellyfin_search_browse(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    collection: Option<&str>,
+) -> bool {
+    let Some(source) = app.jellyfin.source.as_ref() else {
+        return false;
+    };
+    let catalog = &app.jellyfin.catalog;
+    if catalog.kind == crate::jellyfin::catalog::Kind::Album
+        && !catalog.items.is_empty()
+        && let Some(library) = &catalog.library
+        && collection.is_none_or(|id| id == library.id)
+    {
+        theme::section_title(ui, &app.palette, &library.name);
+        jellyfin_album_cards(app, ui, catalog.items.len(), |app, index| {
+            app.jellyfin.catalog.items.get(index)
+        });
+        return true;
+    }
+    let libraries = &app.jellyfin.libraries;
+    let libraries = match collection {
+        Some(id) => libraries
+            .iter()
+            .find(|library| library.id == id)
+            .map_or(&[][..], std::slice::from_ref),
+        None => libraries.as_slice(),
+    };
+    if libraries.is_empty() {
+        return false;
+    }
+    theme::section_title(ui, &app.palette, "Music libraries");
+    let cards = jellyfin_library_cards(source, libraries);
+    super::library::item_grid(app, ui, &cards);
+    true
 }
 
 fn jellyfin_library_cards(

@@ -29,7 +29,14 @@ offers Albums, Artists and Playlists for Jellyfin; the selected music library
 scopes albums, artists and search, while playlists belong to the signed-in
 account.
 
+The Jellyfin music library album grid loads the next batch as you scroll and
+keeps loaded albums when you go Back from an album. While filtering loaded
+albums, use **Load more** to look through another batch.
+
 Search supports All, Songs, Artists, Albums and Playlists, with server paging.
+Before you type a query, Jellyfin Search shows the selected library's loaded
+albums when they match the collection scope, or cards for the available music
+libraries.
 Artist results show the server's overview on their artist page, and album track
 credits link to Jellyfin artist pages when the server supplies linked artist
 records. Artist pages offer albums and songs. Album, artist, playlist and search-song

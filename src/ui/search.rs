@@ -1113,13 +1113,15 @@ fn provider(app: &mut App, ui: &mut egui::Ui) {
     }
     ui.add_space(12.0);
     if term.is_empty() {
-        widgets::empty_state(
-            ui,
-            &app.palette,
-            Icon::Search,
-            "Search Jellyfin",
-            "Find songs, artists, albums and playlists.",
-        );
+        if !super::collection::jellyfin_search_browse(app, ui, library.as_deref()) {
+            widgets::empty_state(
+                ui,
+                &app.palette,
+                Icon::Search,
+                "Search Jellyfin",
+                "Find songs, artists, albums and playlists.",
+            );
+        }
         return;
     }
     if app.jellyfin.busy {

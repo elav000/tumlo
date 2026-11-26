@@ -14586,6 +14586,47 @@ mod tests {
     }
 
     #[test]
+    fn empty_jellyfin_search_shows_browsable_albums() {
+        let (ctx, mut app) = accessible_app("empty-jellyfin-search-albums");
+        app.jellyfin.demo("jellyfin-albums");
+        app.apply(Action::Open(Page::Search), &ctx);
+        let labels = view_frame(&ctx, &mut app, vec![], |app, ui| {
+            crate::ui::search::show_for_provider(app, ui, crate::provider::Provider::Jellyfin);
+        });
+
+        assert!(labels.iter().any(|(label, _)| label == "All collections"));
+        assert!(
+            labels.iter().any(|(label, _)| label == "Fragments"),
+            "{labels:?}"
+        );
+        assert!(
+            !app.jellyfin.busy,
+            "an empty search uses the loaded library"
+        );
+
+        let crate::jellyfin::browser::View::Search { term, .. } = &mut app.jellyfin.view else {
+            panic!("search view should remain active");
+        };
+        *term = "some query".into();
+        let labels = view_frame(&ctx, &mut app, vec![], |app, ui| {
+            crate::ui::search::show_for_provider(app, ui, crate::provider::Provider::Jellyfin);
+        });
+        assert!(!labels.iter().any(|(label, _)| label == "Fragments"));
+
+        let crate::jellyfin::browser::View::Search { term, .. } = &mut app.jellyfin.view else {
+            panic!("search view should remain active");
+        };
+        term.clear();
+        app.jellyfin.catalog.kind = crate::jellyfin::catalog::Kind::Artist;
+        let labels = view_frame(&ctx, &mut app, vec![], |app, ui| {
+            crate::ui::search::show_for_provider(app, ui, crate::provider::Provider::Jellyfin);
+        });
+        assert!(labels.iter().any(|(label, _)| label == "Music libraries"));
+        assert!(!labels.iter().any(|(label, _)| label == "Fragments"));
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn jellyfin_search_artist_card_opens_the_artist_catalog() {
         use crate::jellyfin::{
             browser::{Rows, View},
@@ -14705,6 +14746,51 @@ mod tests {
         assert_eq!(app.jellyfin_player.snapshot().queued.len(), 1);
         assert!(app.now_playing_item().is_none());
         assert!(app.jellyfin.rows.is_some());
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn jellyfin_album_grid_requests_next_page_near_the_end() {
+        use crate::jellyfin::browser::Rows;
+        let (ctx, mut app) = accessible_app("jellyfin-album-grid-loading");
+        app.user = None;
+        app.auth = AuthStatus::SignedOut;
+        app.jellyfin.demo("jellyfin-albums");
+        let Some(Rows::Items { items, total, .. }) = &mut app.jellyfin.rows else {
+            panic!("album fixture has no items");
+        };
+        let template = items[0].clone();
+        items.extend((0..72).map(|index| {
+            let mut item = template.clone();
+            item.id = format!("album-{index}");
+            item
+        }));
+        *total = items.len() as u32 + 1;
+        accessible_frame(&ctx, &mut app, vec![]);
+        let tree = accessible_frame(&ctx, &mut app, vec![]);
+        let labels: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter_map(|(_, node)| node.label())
+            .collect();
+        assert!(
+            !app.jellyfin.busy,
+            "the top is far from the end of the grid"
+        );
+        assert!(!labels.contains(&"Previous page"));
+        assert!(!labels.contains(&"Next page"));
+        accessible_frame(
+            &ctx,
+            &mut app,
+            vec![keyboard(egui::Key::End, egui::Modifiers::NONE)],
+        );
+        for _ in 0..30 {
+            accessible_frame(&ctx, &mut app, vec![]);
+            if app.jellyfin.busy {
+                break;
+            }
+        }
+        assert!(app.jellyfin.busy, "visiting the end loads the next page");
         app.backend.shutdown();
     }
 
