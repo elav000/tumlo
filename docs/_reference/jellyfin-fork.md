@@ -37,9 +37,12 @@ Search supports All, Songs, Artists, Albums and Playlists, with server paging.
 Before you type a query, Jellyfin Search shows the selected library's loaded
 albums when they match the collection scope, or cards for the available music
 libraries.
-Artist results show the server's overview on their artist page, and album track
-credits link to Jellyfin artist pages when the server supplies linked artist
-records. Artist pages offer albums and songs. Album, artist, playlist and search-song
+Jellyfin artist pages preview up to three lines of the server's overview.
+**See more** reveals the full biography, and **Show less** restores the preview.
+Artist, album, and playlist headers show the Jellyfin icon and the saved server
+nickname, or the server address if no nickname is set. Album track credits link
+to Jellyfin artist pages when the server supplies linked artist records.
+Artist pages offer albums and songs. Album, artist, playlist and search-song
 playback use the appropriate catalog request and preserve playlist occurrences.
 Home keeps the server's music libraries available for selection, then shows
 **Recently Added Music**, **Recently Played**, and **Frequently Played** shelves

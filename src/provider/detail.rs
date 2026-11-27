@@ -39,10 +39,11 @@ pub(crate) struct ProviderDetailHeader {
     pub kind: String,
     pub artwork: Option<String>,
     pub description: Option<String>,
+    pub biography_item: Option<super::ItemReference>,
     pub artists: Vec<(String, Option<Action>)>,
     pub year: Option<(String, Option<String>)>,
     pub songs: Option<(u32, Option<u64>)>,
-    pub origin: Option<String>,
+    pub origin: Option<(crate::theme::Icon, String)>,
     pub round: bool,
 }
 
@@ -719,6 +720,7 @@ impl App {
             kind: crate::i18n::gettext(self.locale, "Artist").into_owned(),
             artwork: None,
             description: None,
+            biography_item: None,
             artists: byline,
             year: None,
             songs: None,
@@ -769,6 +771,7 @@ impl App {
             kind: self.album_kind_label(album).into_owned(),
             artwork: None,
             description: None,
+            biography_item: None,
             artists,
             year,
             songs: Some((count, duration)),
@@ -783,7 +786,7 @@ impl App {
             catalog::Query,
         };
         let view = &self.jellyfin.view;
-        view.context_id()?;
+        let context_id = view.context_id()?;
         let source = self.jellyfin.source.as_ref()?;
         let title = match view {
             View::Tracks { name, .. } | View::Catalog { name, .. } => name.clone(),
@@ -881,6 +884,12 @@ impl App {
             None
         };
         let round = kind == super::MediaKind::Artist;
+        let nickname = source.nickname.trim();
+        let server_name = if nickname.is_empty() {
+            source.server_url.as_str()
+        } else {
+            nickname
+        };
         let kind = match kind {
             super::MediaKind::Artist => "Artist",
             super::MediaKind::Playlist => "Playlist",
@@ -893,10 +902,15 @@ impl App {
                 .and_then(|item| crate::jellyfin::artwork::Reference::for_item(source, item))
                 .map(|art| art.uri()),
             description: item.and_then(|item| item.details.overview.clone()),
+            biography_item: round.then(|| super::ItemReference::Jellyfin {
+                source: source.id.clone(),
+                account: source.user_id.clone(),
+                item: context_id.to_owned(),
+            }),
             artists,
             year: year.map(|year| (year.to_string(), None)),
             songs,
-            origin: Some("Jellyfin".into()),
+            origin: Some((crate::theme::Icon::Jellyfin, server_name.into())),
             round,
         })
     }
