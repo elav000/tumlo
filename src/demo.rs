@@ -14831,6 +14831,71 @@ mod tests {
     }
 
     #[test]
+    fn jellyfin_artist_biography_expands_and_collapses() {
+        let (ctx, mut app) = accessible_app("jellyfin-artist-biography");
+        app.jellyfin.demo("jellyfin-artist");
+        app.jellyfin.album.as_mut().unwrap().details.overview = Some(
+            "Opening paragraph.\nSecond paragraph.\nThird paragraph.\nFinal paragraph.".into(),
+        );
+        let view = crate::ui::collection::provider;
+        let collapsed = view_frame(&ctx, &mut app, vec![], view);
+        let bio_height = |labels: &[(String, egui::Rect)]| {
+            labels
+                .iter()
+                .find(|(text, _)| text.starts_with("Opening paragraph."))
+                .unwrap()
+                .1
+                .height()
+        };
+        let see_more = collapsed
+            .iter()
+            .find(|(text, _)| text == "See more")
+            .expect("a long biography must offer a way to expand")
+            .1
+            .center();
+        assert!(bio_height(&collapsed) > 30.0, "preview should wrap");
+        view_frame(
+            &ctx,
+            &mut app,
+            pointer_click(see_more, egui::PointerButton::Primary),
+            view,
+        );
+        let expanded = view_frame(&ctx, &mut app, vec![], view);
+        assert!(bio_height(&expanded) > bio_height(&collapsed));
+        let show_less = expanded
+            .iter()
+            .find(|(text, _)| text == "Show less")
+            .expect("the expanded biography must be collapsible")
+            .1
+            .center();
+        view_frame(
+            &ctx,
+            &mut app,
+            pointer_click(show_less, egui::PointerButton::Primary),
+            view,
+        );
+        let collapsed_again = view_frame(&ctx, &mut app, vec![], view);
+        assert_eq!(bio_height(&collapsed_again), bio_height(&collapsed));
+
+        app.jellyfin.album.as_mut().unwrap().details.overview = Some("A short bio.".into());
+        let short = view_frame(&ctx, &mut app, vec![], view);
+        assert!(!short.iter().any(|(text, _)| text == "See more"));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn jellyfin_artist_displays_its_server_nickname() {
+        let (ctx, mut app) = accessible_app("jellyfin-artist-server");
+        app.jellyfin.demo("jellyfin-artist");
+        let source = app.jellyfin.source.as_mut().unwrap();
+        source.nickname = "nas".into();
+        let labels = view_frame(&ctx, &mut app, vec![], crate::ui::collection::provider);
+        assert!(labels.iter().any(|(text, _)| text == "nas"));
+        assert!(!labels.iter().any(|(text, _)| text == "Jellyfin"));
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn detail_controls_keep_provider_actions_and_history_playback() {
         use crate::jellyfin::{browser::BrowserAction as A, catalog::Query};
         let (_ctx, mut app) = accessible_app("provider-detail-controls");

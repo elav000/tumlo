@@ -30,9 +30,11 @@ pub(super) struct Hero<'a> {
     pub liked: bool,
     pub kind: Cow<'a, str>,
     pub title: &'a str,
-    /// Spotify's description, HTML whose links stay clickable.
+    /// HTML whose links stay clickable.
     pub description: Option<String>,
+    pub biography_id: Option<egui::Id>,
     pub byline: Vec<(String, Option<Action>)>,
+    pub origin: Option<(Icon, &'a str)>,
     /// A tooltip for the byline entry at an index
     pub byline_tooltip: Option<(usize, String)>,
     /// The owner's picture, drawn before the byline's first entry. A hero
@@ -181,7 +183,7 @@ pub(super) fn hero(app: &mut App, ui: &mut egui::Ui, hero: Hero<'_>) {
             if let Some(description) = &hero.description
                 && !description.is_empty()
             {
-                hero_description(app, ui, &palette, description);
+                hero_description(app, ui, &palette, description, hero.biography_id);
             }
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
@@ -223,54 +225,143 @@ pub(super) fn hero(app: &mut App, ui: &mut egui::Ui, hero: Hero<'_>) {
                         response.on_hover_text(tooltip);
                     }
                 }
+                if let Some((icon, name)) = hero.origin {
+                    if !hero.byline.is_empty() {
+                        theme::text(ui, "•", theme::regular(13.5), palette.secondary);
+                    }
+                    ui.horizontal(|ui| {
+                        theme::icon(ui, icon, 14.0, palette.secondary);
+                        theme::text(ui, name, theme::regular(13.5), palette.secondary);
+                    });
+                }
             });
         });
     });
     ui.add_space(20.0);
 }
 
-/// A description on one line, its links clickable as in Spotify: a Spotify
-/// link opens here, a web link in the browser.
-fn hero_description(app: &mut App, ui: &mut egui::Ui, palette: &Palette, html: &str) {
+/// A compact summary or a biography with an expandable preview.
+fn hero_description(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    html: &str,
+    biography_id: Option<egui::Id>,
+) {
+    const PREVIEW_ROWS: usize = 3;
     let (text, links) = util::html_links(html);
     let links: Vec<_> = links
         .into_iter()
         .filter_map(|(range, href)| Some((range, link_action(&href)?)))
         .collect();
     let font = theme::regular(13.5);
-    if links.is_empty() || fastframe_ui::bidi::has_rtl(&text) {
+    let plain = links.is_empty() || fastframe_ui::bidi::has_rtl(&text);
+    if biography_id.is_none() && plain {
         theme::text(ui, text, font, palette.secondary);
         return;
     }
     let mut job = egui::text::LayoutJob::default();
-    let mut at = 0;
-    for (range, _) in &links {
-        let plain = egui::TextFormat::simple(font.clone(), palette.secondary);
-        job.append(&text[at..range.start], 0.0, plain);
+    if !plain {
+        let mut at = 0;
+        let body = egui::TextFormat::simple(font.clone(), palette.secondary);
         let link = egui::TextFormat::simple(font.clone(), palette.text);
-        job.append(&text[range.clone()], 0.0, link);
-        at = range.end;
+        for (range, _) in &links {
+            job.append(&text[at..range.start], 0.0, body.clone());
+            job.append(&text[range.clone()], 0.0, link.clone());
+            at = range.end;
+        }
+        job.append(&text[at..], 0.0, body);
     }
-    job.append(
-        &text[at..],
-        0.0,
-        egui::TextFormat::simple(font, palette.secondary),
-    );
-    job.wrap = egui::text::TextWrapping::truncate_at_width(ui.available_width());
-    let galley = ui.painter().layout_job(job);
-    let response = ui.add(
-        egui::Label::new(galley.clone())
-            .selectable(false)
-            .sense(Sense::click()),
-    );
+    let expanded =
+        biography_id.is_some_and(|id| ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(false));
+    let width = ui.available_width();
+    let layout = |max_rows| {
+        if plain {
+            return crate::bidi::layout(
+                ui.painter(),
+                &text,
+                font.clone(),
+                palette.secondary,
+                width,
+                max_rows,
+                Some(crate::bidi::ELLIPSIS),
+            );
+        }
+        let mut job = job.clone();
+        job.wrap = if biography_id.is_some() {
+            egui::text::TextWrapping {
+                max_width: width,
+                max_rows,
+                ..Default::default()
+            }
+        } else {
+            egui::text::TextWrapping::truncate_at_width(width)
+        };
+        ui.painter().layout_job(job)
+    };
+    let galley = layout(if expanded {
+        usize::MAX
+    } else if biography_id.is_some() {
+        PREVIEW_ROWS + 1
+    } else {
+        1
+    });
+    let has_more = galley.rows.len() > PREVIEW_ROWS;
+    let galley = if !expanded && has_more {
+        layout(PREVIEW_ROWS)
+    } else {
+        galley
+    };
+    let label = egui::Label::new(galley.clone()).selectable(false);
+    if plain {
+        ui.add(label);
+    } else {
+        let response = ui.add(label.sense(Sense::click()));
+        hero_description_link(app, ui, palette, &text, &links, &galley, &response);
+    }
+    if let Some(id) = biography_id
+        && has_more
+        && theme::link(
+            ui,
+            if expanded {
+                gettext(app.locale, "Show less")
+            } else {
+                gettext(app.locale, "See more")
+            },
+            theme::semibold(13.0),
+            palette.text,
+        )
+        .clicked()
+    {
+        ui.data_mut(|data| data.insert_temp(id, !expanded));
+    }
+}
+
+fn hero_description_link(
+    app: &mut App,
+    ui: &egui::Ui,
+    palette: &Palette,
+    text: &str,
+    links: &[(std::ops::Range<usize>, Action)],
+    galley: &egui::Galley,
+    response: &egui::Response,
+) {
     let Some(pointer) = response.hover_pos() else {
         return;
     };
-    // The character under the pointer, not the nearest gap between two.
     let origin = response.rect.left_top();
-    let cursor = galley.cursor_from_pos(pointer - origin);
+    let offset = pointer - origin;
+    let cursor = galley.cursor_from_pos(offset);
+    if !galley
+        .rows
+        .get(galley.layout_from_cursor(cursor).row)
+        .is_some_and(|row| row.rect().contains(pointer - origin.to_vec2()))
+    {
+        return;
+    }
+    // The character under the pointer, not the nearest gap between two.
     let mut index = cursor.index.0;
-    if index > 0 && pointer.x < origin.x + galley.pos_from_cursor(cursor).min.x {
+    if index > 0 && offset.x < galley.pos_from_cursor(cursor).min.x {
         index -= 1;
     }
     let Some((byte, _)) = text.char_indices().nth(index) else {
@@ -279,15 +370,17 @@ fn hero_description(app: &mut App, ui: &mut egui::Ui, palette: &Palette, html: &
     let Some((range, action)) = links.iter().find(|(range, _)| range.contains(&byte)) else {
         return;
     };
-    let edge = |byte: usize| {
-        let cursor = egui::text::CCursor::new(text[..byte].chars().count());
-        origin.x + galley.pos_from_cursor(cursor).min.x
-    };
-    ui.painter().hline(
-        edge(range.start)..=edge(range.end),
-        response.rect.bottom() - 1.0,
-        egui::Stroke::new(1.0, palette.text),
-    );
+    if galley.rows.len() == 1 {
+        let edge = |byte: usize| {
+            let cursor = egui::text::CCursor::new(text[..byte].chars().count());
+            origin.x + galley.pos_from_cursor(cursor).min.x
+        };
+        ui.painter().hline(
+            edge(range.start)..=edge(range.end),
+            response.rect.bottom() - 1.0,
+            egui::Stroke::new(1.0, palette.text),
+        );
+    }
     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     if response.clicked() {
         app.actions.push(action.clone());
@@ -329,9 +422,10 @@ pub(super) fn detail_hero(
             None,
         ));
     }
-    if let Some(origin) = &header.origin {
-        byline.push((origin.clone(), None));
-    }
+    let biography_id = header
+        .biography_item
+        .as_ref()
+        .map(|item| ui.make_persistent_id(("artist-biography", item)));
     hero(
         app,
         ui,
@@ -341,7 +435,12 @@ pub(super) fn detail_hero(
             kind: Cow::Borrowed(&header.kind),
             title: &header.title,
             description: header.description.clone(),
+            biography_id,
             byline,
+            origin: header
+                .origin
+                .as_ref()
+                .map(|(icon, name)| (*icon, name.as_str())),
             byline_tooltip: tooltip,
             avatar: None,
             round: header.round,
@@ -3454,7 +3553,9 @@ fn playlist_hero<'a>(
             },
             title: &playlist.name,
             description: playlist.description.clone(),
+            biography_id: None,
             byline,
+            origin: None,
             byline_tooltip: None,
             avatar,
             round: false,
@@ -3639,7 +3740,9 @@ pub fn liked(app: &mut App, ui: &mut egui::Ui) {
             kind: gettext(locale, "Playlist"),
             title: &liked_title,
             description: None,
+            biography_id: None,
             byline: vec![(user, None), (count_text, None)],
+            origin: None,
             byline_tooltip: None,
             avatar: None,
             round: false,
@@ -3909,6 +4012,7 @@ pub fn offline_library(app: &mut App, ui: &mut egui::Ui) {
             kind: gettext(app.locale, kind).into_owned(),
             artwork: entry.artwork,
             description: None,
+            biography_item: None,
             artists: (!entry.subtitle.is_empty())
                 .then_some((entry.subtitle, None))
                 .into_iter()
@@ -4794,7 +4898,9 @@ mod tests {
                                 kind: Cow::Borrowed("Playlist"),
                                 title: "Mix",
                                 description: Some(description.into()),
+                                biography_id: None,
                                 byline: Vec::new(),
+                                origin: None,
                                 byline_tooltip: None,
                                 avatar: None,
                                 round: false,

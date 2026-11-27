@@ -2648,6 +2648,13 @@ impl Browser {
             artist.id = "artist1".into();
             artist.name = Some("Bonobo".into());
             artist.artists.clear();
+            artist.details.overview = Some(concat!(
+                "This sample biography shows how a Jellyfin artist page displays the ",
+                "description supplied by your music library. It can include several ",
+                "paragraphs about the artist's recordings, performances, and collaborations.\n\n",
+                "The full biography is available here, above the artist's albums. ",
+                "You can collapse it again whenever you're ready to browse the catalog."
+            ).into());
             self.album = Some(artist);
             self.view = View::Catalog {
                 query: Query::ArtistAlbums {

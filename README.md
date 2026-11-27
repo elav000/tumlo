@@ -12,6 +12,8 @@ and macOS saves Spotify and Jellyfin credentials under `me.lavenderfarms.tumlo`.
 
 Jellyfin music libraries load more albums as you scroll. Search shows browsable
 albums or music libraries until you type a query.
+Artist pages preview biographies with **See more** for longer descriptions.
+Jellyfin detail pages show the server icon and nickname.
 
 See the [roadmap](ROADMAP.md) for the current status.
 
