@@ -3897,6 +3897,7 @@ pub fn provider(app: &mut App, ui: &mut egui::Ui) {
     };
     let title = match &view {
         View::Libraries => "Home",
+        View::Downloads => "Downloads",
         View::Albums { name, .. } | View::Tracks { name, .. } | View::Catalog { name, .. } => name,
         _ => "Library",
     };
@@ -3922,6 +3923,29 @@ pub fn provider(app: &mut App, ui: &mut egui::Ui) {
             }
         });
     }
+    if view == View::Downloads && !app.jellyfin.downloaded_collections.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .selectable_label(
+                    app.jellyfin.download_collection.is_none(),
+                    gettext(app.locale, "All tracks"),
+                )
+                .clicked()
+            {
+                app.actions
+                    .push(Action::Jellyfin(A::SelectDownloadedCollection(None)));
+            }
+            for collection in &app.jellyfin.downloaded_collections {
+                let selected = app.jellyfin.download_collection.as_ref() == Some(&collection.key);
+                if ui.selectable_label(selected, &collection.name).clicked() {
+                    app.actions
+                        .push(Action::Jellyfin(A::SelectDownloadedCollection(Some(
+                            collection.key.clone(),
+                        ))));
+                }
+            }
+        });
+    }
     if !matches!(view, View::Libraries) {
         ui.add_space(12.0);
         let mut filter = app.jellyfin.filter.clone();
@@ -3939,6 +3963,40 @@ pub fn provider(app: &mut App, ui: &mut egui::Ui) {
             app.actions.push(Action::Jellyfin(A::Filter(filter)));
         }
         ui.add_space(12.0);
+    }
+    if !app.jellyfin.shows_download_progress()
+        && matches!(
+            &view,
+            View::Tracks { .. }
+                | View::Catalog {
+                    query: Query::PlaylistSongs { .. },
+                    ..
+                }
+        )
+        && let Some(Rows::Items { items, total, .. }) = &rows
+    {
+        let downloaded: std::collections::HashSet<&str> = app
+            .jellyfin
+            .downloaded_items
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect();
+        let count = items
+            .iter()
+            .filter(|item| downloaded.contains(item.id.as_str()))
+            .count() as u32;
+        if count > 0 && count == *total {
+            ui.label(gettext(app.locale, "Downloaded"));
+        } else if count > 0 && items.len() as u32 == *total {
+            ui.label(
+                gettext(app.locale, "{done} of {total} tracks downloaded")
+                    .replace("{done}", &count.to_string())
+                    .replace("{total}", &total.to_string()),
+            );
+        }
+    }
+    if app.jellyfin.shows_download_progress() {
+        jellyfin_download_progress(app, ui);
     }
     if let Some(error) = app.jellyfin.report_error.clone() {
         widgets::error_row(ui, app, &error, None);
@@ -3997,7 +4055,9 @@ pub fn provider(app: &mut App, ui: &mut egui::Ui) {
             start,
             total,
         }) => {
-            if view.is_tracks() {
+            if view == View::Downloads && items.is_empty() {
+                ui.label(gettext(app.locale, "No downloaded tracks."));
+            } else if view.is_tracks() {
                 let tracks = app.provider_detail_tracks(
                     &items,
                     start,
@@ -4192,6 +4252,77 @@ pub fn provider_paging(
                 start: start.saturating_add(count as u32),
             }));
         }
+    });
+}
+
+fn jellyfin_download_progress(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    let label = match app.jellyfin.download_progress {
+        Some((done, total)) => gettext(app.locale, "{done} of {total} tracks downloaded")
+            .replace("{done}", &done.to_string())
+            .replace("{total}", &total.to_string()),
+        None => gettext(app.locale, "Preparing Jellyfin downloads…").into_owned(),
+    };
+    let cancel = gettext(app.locale, "Cancel download");
+    ui.horizontal(|ui| {
+        let can_cancel = app.jellyfin.download_cancel.is_some();
+        let (rect, response) = ui.allocate_exact_size(
+            Vec2::splat(30.0),
+            if can_cancel {
+                Sense::click()
+            } else {
+                Sense::hover()
+            },
+        );
+        let radius = 10.0;
+        let center = rect.center();
+        let painter = ui.painter();
+        painter.circle_stroke(center, radius, egui::Stroke::new(2.0, palette.dim));
+        let (start, sweep) = match app.jellyfin.download_progress {
+            Some((done, total)) if done > 0 && total > 0 => {
+                (0.0, done.min(total) as f32 / total as f32)
+            }
+            _ => {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(32));
+                ((ui.input(|input| input.time) % 1.0) as f32, 0.25)
+            }
+        };
+        if sweep > 0.0 {
+            let arc = (0..=32)
+                .map(|step| {
+                    let angle = (start + sweep * step as f32 / 32.0) * std::f32::consts::TAU
+                        - std::f32::consts::FRAC_PI_2;
+                    center + vec2(angle.cos(), angle.sin()) * radius
+                })
+                .collect();
+            painter.add(egui::Shape::line(
+                arc,
+                egui::Stroke::new(2.0, palette.accent),
+            ));
+        }
+        if can_cancel {
+            let tint = if response.hovered() || response.has_focus() {
+                palette.text
+            } else {
+                palette.secondary
+            };
+            painter.rect_filled(Rect::from_center_size(center, Vec2::splat(6.0)), 1.0, tint);
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::WidgetType::Button,
+                    ui.is_enabled(),
+                    cancel.as_ref(),
+                )
+            });
+            theme::focus_ring(ui, &response);
+            if response.on_hover_text(cancel.as_ref()).clicked() {
+                app.actions.push(Action::Jellyfin(
+                    crate::jellyfin::browser::BrowserAction::CancelDownload,
+                ));
+            }
+        }
+        theme::text(ui, &label, theme::regular(14.0), palette.secondary);
     });
 }
 

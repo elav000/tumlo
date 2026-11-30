@@ -3527,6 +3527,12 @@ impl App {
         let events = self.backend.poll();
         self.handle_backend_events(events);
         self.jellyfin.poll(&self.applied_proxy);
+        if let Some(result) = self.jellyfin.download_result.take() {
+            match result {
+                Ok(message) => self.toast(message),
+                Err(error) => self.toast_error(error),
+            }
+        }
         if self.catalog_scope() == crate::provider::CatalogScope::All
             && self.catalog_page == crate::provider::CatalogPage::Home
         {

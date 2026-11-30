@@ -934,3 +934,26 @@ Previously loaded recommendations remain visible. This is not a permanent
 capability decision: refreshing Home tries the request again. Network, sign-in,
 rate-limit and server errors retain their normal error handling. No alternate
 recommendation source is substituted.
+
+### Jellyfin offline downloads
+
+Tumlo checks the Jellyfin account's download policy before starting a transfer.
+Originals use `GET /Items/{id}/Download`. The MP3 option also checks audio
+transcoding permission and requests a progressive MP3 from
+`GET /Audio/{id}/stream.mp3`, with a bitrate target of 320 kbps and stream
+copying disabled. Jellyfin can return a lower bitrate based on the source and
+channel count. Both use the configured Jellyfin server, proxy and authenticated
+request headers. Tumlo validates the saved audio with its existing decoder.
+
+Completed audio and track metadata live under `jellyfin-downloads/` in the app
+state directory, scoped to the saved Jellyfin server and account. Transfers run
+one at a time and are limited to 512 MiB per track and 10 GiB of audio per
+account. Completed copies stay until removed. Album removal clears all local
+formats of its downloaded tracks, including copies shared with offline
+playlists. **Remove all downloads** clears the selected account’s download
+directory after confirmation. The Downloads view reads local
+metadata and the saved track order for downloaded albums and playlists.
+Playback opens a completed local file before creating an HTTP range
+reader, preserving the Jellyfin queue identity. A missing or unreadable file
+can fall back to streaming. The stream range cache has its own budget and
+eviction policy.

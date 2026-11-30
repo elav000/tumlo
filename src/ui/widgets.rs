@@ -2202,9 +2202,20 @@ fn track_row_contents(
     let right_fixed = cols.heart + cols.duration + cols.more + 8.0;
     let text_right =
         rect.right() - right_fixed - cols.plays - cols.added - cols.added_by - cols.album;
+    let downloaded = actions.is_some_and(|actions| actions.downloaded);
+    let download_space = if downloaded && text_right - x > 50.0 {
+        22.0
+    } else {
+        0.0
+    };
+    if download_space > 0.0 {
+        let icon_rect =
+            Rect::from_center_size(pos2(text_right - 18.0, rect.center().y), vec2(16.0, 16.0));
+        theme::paint_icon(ui, Icon::Download, icon_rect, 14.0, palette.accent);
+    }
     let title_rect = Rect::from_min_max(
         pos2(x, rect.top()),
-        pos2((text_right - 12.0).max(x), rect.bottom()),
+        pos2((text_right - 12.0 - download_space).max(x), rect.bottom()),
     );
 
     // Title and artists.

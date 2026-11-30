@@ -14826,8 +14826,24 @@ mod tests {
         ));
         assert_eq!(
             album_menu[4..],
-            ["Copy link", "Open in Jellyfin", "Refresh"]
+            [
+                "Copy link",
+                "Open in Jellyfin",
+                "Download original",
+                "Download MP3 (up to 320 kbps)",
+                "Refresh"
+            ]
         );
+        assert!(matches!(
+            &album.menu[7].action,
+            Action::Jellyfin(A::Download {
+                operation: crate::jellyfin::downloads::Operation::Save {
+                    format: crate::jellyfin::downloads::Format::Mp3,
+                    selection: crate::jellyfin::downloads::Selection::Collection(_),
+                },
+                ..
+            })
+        ));
         assert!(
             !album
                 .menu
@@ -15085,6 +15101,108 @@ mod tests {
         .context_key();
         assert_eq!(app.recent_contexts.first(), Some(&key));
         assert!(app.jellyfin.play_album.is_none());
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn jellyfin_downloads_use_the_shared_track_view_and_keep_provider_identity() {
+        use crate::jellyfin::browser::{BrowserAction, Rows, View};
+        let (ctx, mut app) = accessible_app("jellyfin-downloads");
+        app.jellyfin.demo("jellyfin-tracks");
+        let Some(Rows::Items { items, .. }) = &app.jellyfin.rows else {
+            panic!("expected album tracks");
+        };
+        let item = items.first().unwrap().clone();
+        let source = app.jellyfin.source.clone().unwrap();
+        app.jellyfin.downloaded_items = vec![item.clone()];
+        let controls = app.provider_detail_controls().unwrap();
+        assert!(controls.menu.iter().any(|entry| entry.enabled
+            && matches!(
+                &entry.action,
+                Action::Jellyfin(BrowserAction::Download {
+                    operation: crate::jellyfin::downloads::Operation::RemoveAlbum { .. },
+                    ..
+                })
+            )));
+        let tracks = app.provider_detail_tracks(items, 0, None, "album");
+        assert!(tracks[0].actions.downloaded);
+        assert!(!tracks[1].actions.downloaded);
+        assert_eq!(
+            tracks[0].track.reference.stamp(),
+            crate::provider::ProviderStamp::jellyfin(&source)
+        );
+        assert!(
+            tracks[0]
+                .actions
+                .menu
+                .iter()
+                .any(|(_, action)| matches!(action,
+                    Action::Jellyfin(BrowserAction::Download {
+                        operation: crate::jellyfin::downloads::Operation::Remove(id), ..
+                    }) if *id == item.id
+                ))
+        );
+
+        app.jellyfin.download_origin = Some((source.clone(), app.jellyfin.view.clone()));
+        app.jellyfin.download_pending = true;
+        app.jellyfin.download_progress = Some((1, 3));
+        app.jellyfin.download_cancel = Some(Arc::new(tokio::sync::Notify::new()));
+        for (palette, width) in [
+            (crate::theme::Palette::dark(), 420.0),
+            (crate::theme::Palette::light(), 1280.0),
+        ] {
+            app.palette = palette;
+            let painted = view_frame_sized(
+                &ctx,
+                &mut app,
+                vec![],
+                crate::ui::collection::provider,
+                egui::vec2(width, 900.0),
+            );
+            assert_eq!(
+                painted
+                    .iter()
+                    .filter(|(label, _)| label == "1 of 3 tracks downloaded")
+                    .count(),
+                1,
+            );
+        }
+        app.jellyfin.view = View::Downloads;
+        let painted = view_frame(&ctx, &mut app, vec![], crate::ui::collection::provider);
+        assert!(
+            !painted
+                .iter()
+                .any(|(label, _)| label == "1 of 3 tracks downloaded")
+        );
+
+        app.jellyfin.download_pending = false;
+        app.jellyfin.download_cancel = None;
+        app.jellyfin.download_progress = None;
+
+        app.jellyfin.view = View::Downloads;
+        app.jellyfin.rows = Some(Rows::Items {
+            items: vec![item.clone()],
+            start: 0,
+            total: 1,
+        });
+        let painted = view_frame(&ctx, &mut app, vec![], crate::ui::collection::provider);
+        let controls = app.provider_detail_controls().unwrap();
+        assert!(controls.buttons.iter().any(|button| matches!(
+            &button.action,
+            Action::ShowDialog(Dialog::ConfirmRemoveJellyfinDownloads(account))
+                if account.same_identity(&source)
+        )));
+        assert!(
+            painted
+                .iter()
+                .any(|(label, _)| label == "Remove all downloads…")
+        );
+        assert!(painted.iter().any(|(label, _)| label == "Downloads"));
+        assert!(
+            painted
+                .iter()
+                .any(|(label, _)| Some(label) == item.name.as_ref())
+        );
         app.backend.shutdown();
     }
 

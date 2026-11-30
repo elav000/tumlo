@@ -73,6 +73,7 @@ pub fn spawn(
                             | Command::Edit { .. }
                             | Command::Playlists(_)
                             | Command::Report(_)
+                            | Command::Download { .. }
                     )
                 {
                     continue;
@@ -190,6 +191,100 @@ pub fn spawn(
                         }
                         Err(error) => worker.emit(job.generation, Reply::Error(error)),
                     }
+                    continue;
+                }
+                if let Command::Download {
+                    source,
+                    operation,
+                    cancel,
+                } = job.command
+                {
+                    use crate::jellyfin::downloads::{self, Operation, Selection};
+                    let dirs = worker.dirs.clone();
+                    let events = worker.events.clone();
+                    let waker = worker.waker.clone();
+                    catalog_runtime.spawn(async move {
+                        let emit = |reply| {
+                            let _ = events.send(Event {
+                                generation: job.generation,
+                                reply,
+                            });
+                            waker.wake();
+                        };
+                        let result = match operation {
+                            Operation::List => None,
+                            Operation::RemoveAll => Some(
+                                downloads::remove_all(&dirs, &source)
+                                    .map(|()| "Jellyfin downloads removed."),
+                            ),
+                            Operation::Remove(item) => Some(
+                                downloads::remove(&dirs, &source, &item)
+                                    .map(|()| "Jellyfin download removed."),
+                            ),
+                            Operation::RemoveAlbum { id, visible_tracks } => Some(
+                                downloads::remove_album(&dirs, &source, &id, &visible_tracks)
+                                    .map(|()| "Jellyfin album download removed."),
+                            ),
+                            Operation::Save { selection, format } => {
+                                let transfer = async {
+                                    let (client, token) =
+                                        saved_playback_session(&dirs, &source, &job.proxy)?;
+                                    client.check_download_permission(&token, format).await?;
+                                    let collection = match &selection {
+                                        Selection::Track(_) => None,
+                                        Selection::Collection(view) => Some(view.clone()),
+                                    };
+                                    let items = downloads::selection_items(
+                                        &source, selection, &client, &token,
+                                    )
+                                    .await?;
+                                    let total = items.len();
+                                    emit(Reply::DownloadProgress {
+                                        source: source.clone(),
+                                        completed: None,
+                                        done: 0,
+                                        total,
+                                    });
+                                    for (index, item) in items.iter().enumerate() {
+                                        downloads::save(
+                                            &dirs, &source, item, format, &client, &token,
+                                        )
+                                        .await?;
+                                        emit(Reply::DownloadProgress {
+                                            source: source.clone(),
+                                            completed: Some(Box::new(item.clone())),
+                                            done: index + 1,
+                                            total,
+                                        });
+                                    }
+                                    if let Some(view) = collection {
+                                        downloads::save_collection(&dirs, &source, &view, &items)
+                                            .await?;
+                                    }
+                                    Ok("Jellyfin download complete.")
+                                };
+                                let result = if let Some(cancel) = cancel {
+                                    tokio::select! {
+                                        result = transfer => result,
+                                        _ = cancel.notified() => {
+                                            downloads::clear_partial(&dirs, &source).await;
+                                            Ok("Jellyfin download canceled.")
+                                        },
+                                    }
+                                } else {
+                                    transfer.await
+                                };
+                                Some(result)
+                            }
+                        };
+                        let items = downloads::list(&dirs, &source);
+                        emit(Reply::Downloaded {
+                            collections: downloads::collections(&dirs, &source, &items),
+                            items,
+                            source,
+                            result,
+                        });
+                    });
                     continue;
                 }
                 if let Err(error) = runtime.block_on(worker.run(&job)) {
@@ -931,6 +1026,7 @@ impl Worker {
                 self.emit(generation, Reply::Connected(source));
             }
             Command::Browse { .. }
+            | Command::Download { .. }
             | Command::SearchAll { .. }
             | Command::HomeAll { .. }
             | Command::LibraryAll { .. } => {
@@ -1214,7 +1310,7 @@ async fn run_catalog(task: &CatalogTask) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     let token = &task.token;
     let (rows, context_item) = match &task.view {
-        View::Settings => return Ok(()),
+        View::Settings | View::Downloads => return Ok(()),
         View::Search {
             library,
             term,
@@ -1471,13 +1567,8 @@ pub(crate) fn saved_playback_source(dirs: &AppDirs) -> Result<Source, String> {
     Ok(source)
 }
 
-/// Decoder-worker credential lookup, bound to the account selected at click
-/// time. No protected-store call or authenticated request reaches the UI.
-pub(crate) fn saved_playback_session(
-    dirs: &AppDirs,
-    expected: &Source,
-    proxy: &crate::settings::ProxyConfig,
-) -> Result<(Client, Token), String> {
+/// Validate a playback source against the local account registry, even offline.
+pub(crate) fn validate_saved_source(dirs: &AppDirs, expected: &Source) -> Result<Source, String> {
     let bytes = std::fs::read(dirs.state.join("jellyfin-account.json"))
         .map_err(|_| "Sign into Jellyfin in the app first.")?;
     let saved = serde_json::from_slice::<SavedAccounts>(&bytes)
@@ -1501,6 +1592,17 @@ pub(crate) fn saved_playback_session(
     {
         return Err("Saved Jellyfin sign-in was revoked.".into());
     }
+    Ok(source)
+}
+
+/// Decoder-worker credential lookup, bound to the account selected at click
+/// time. No protected-store call or authenticated request reaches the UI.
+pub(crate) fn saved_playback_session(
+    dirs: &AppDirs,
+    expected: &Source,
+    proxy: &crate::settings::ProxyConfig,
+) -> Result<(Client, Token), String> {
+    let source = validate_saved_source(dirs, expected)?;
     let token = credentials(source.clone(), CredentialOp::Read)?
         .ok_or("Saved Jellyfin sign-in is unavailable.")?;
     let client = Client::new(&source.server_url, &source.device_id, proxy)

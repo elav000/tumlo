@@ -52,6 +52,7 @@ pub enum View {
         name: String,
     },
     Settings,
+    Downloads,
     Albums {
         library_id: String,
         name: String,
@@ -105,7 +106,7 @@ impl View {
         }
     }
     pub fn is_tracks(&self) -> bool {
-        matches!(self, Self::Tracks { .. }) || self.track_query().is_some()
+        matches!(self, Self::Tracks { .. } | Self::Downloads) || self.track_query().is_some()
     }
 }
 
@@ -162,6 +163,11 @@ pub enum PlaylistEdit {
 }
 
 pub enum Command {
+    Download {
+        source: Source,
+        operation: super::downloads::Operation,
+        cancel: Option<Arc<tokio::sync::Notify>>,
+    },
     Report(super::reporting::Report),
     Playlists(Source),
     Edit {
@@ -218,6 +224,18 @@ pub struct Job {
 }
 
 pub enum Reply {
+    Downloaded {
+        source: Source,
+        items: Vec<Item>,
+        collections: Vec<super::downloads::Collection>,
+        result: Option<Result<&'static str, String>>,
+    },
+    DownloadProgress {
+        source: Source,
+        completed: Option<Box<Item>>,
+        done: usize,
+        total: usize,
+    },
     ReportError {
         source: Source,
         error: Option<String>,
@@ -386,6 +404,15 @@ pub struct Browser {
     pub filter: String,
     pub reporter: super::reporting::Reporter,
     pub report_error: Option<String>,
+    pub download_pending: bool,
+    pub download_cancel: Option<Arc<tokio::sync::Notify>>,
+    pub download_result: Option<Result<&'static str, String>>,
+    pub download_progress: Option<(usize, usize)>,
+    pub(crate) download_origin: Option<(Source, View)>,
+    pub downloaded_items: Vec<Item>,
+    pub downloaded_collections: Vec<super::downloads::Collection>,
+    pub download_collection: Option<String>,
+    download_source: Option<Source>,
     pub playlists: Vec<Item>,
     pub playlists_loading: bool,
     pub playlists_error: Option<String>,
@@ -466,6 +493,15 @@ impl Browser {
             filter: String::new(),
             reporter: super::reporting::Reporter::default(),
             report_error: None,
+            download_pending: false,
+            download_cancel: None,
+            download_result: None,
+            download_progress: None,
+            download_origin: None,
+            downloaded_items: Vec::new(),
+            downloaded_collections: Vec::new(),
+            download_collection: None,
+            download_source: None,
             playlists: Vec::new(),
             playlists_loading: false,
             playlists_error: None,
@@ -525,6 +561,8 @@ impl Browser {
                     | Reply::Favorited { .. }
                     | Reply::Playlists { .. }
                     | Reply::ReportError { .. }
+                    | Reply::Downloaded { .. }
+                    | Reply::DownloadProgress { .. }
                     | Reply::Recent { .. }
                     | Reply::RecentError { .. }
             ) && event.generation != self.generation.load(Ordering::SeqCst)
@@ -532,6 +570,22 @@ impl Browser {
                 continue;
             }
             self.apply(event.reply, proxy);
+        }
+        if self.download_source != self.source {
+            self.download_source = self.source.clone();
+            self.downloaded_items.clear();
+            self.downloaded_collections.clear();
+            self.download_collection = None;
+            if let Some(source) = self.source.clone() {
+                self.send(
+                    proxy,
+                    Command::Download {
+                        source,
+                        operation: super::downloads::Operation::List,
+                        cancel: None,
+                    },
+                );
+            }
         }
         if self
             .expires
@@ -548,8 +602,95 @@ impl Browser {
         }
     }
 
+    pub(crate) fn shows_download_progress(&self) -> bool {
+        (self.download_cancel.is_some() || self.download_progress.is_some())
+            && self.download_origin.as_ref().is_some_and(|(source, view)| {
+                *view == self.view
+                    && self
+                        .source
+                        .as_ref()
+                        .is_some_and(|current| current.same_identity(source))
+            })
+    }
+
+    fn update_download_rows(&mut self) {
+        let selected = self
+            .downloaded_collections
+            .iter()
+            .find(|collection| Some(&collection.key) == self.download_collection.as_ref());
+        let items = if let Some(collection) = selected {
+            let by_id: std::collections::HashMap<_, _> = self
+                .downloaded_items
+                .iter()
+                .map(|item| (&item.id, item))
+                .collect();
+            collection
+                .items
+                .iter()
+                .filter_map(|id| by_id.get(id).map(|item| (*item).clone()))
+                .collect()
+        } else {
+            self.download_collection = None;
+            self.downloaded_items.clone()
+        };
+        self.rows = Some(Rows::Items {
+            total: items.len() as u32,
+            items,
+            start: 0,
+        });
+        self.busy = false;
+    }
+
     fn apply(&mut self, reply: Reply, proxy: &ProxyConfig) {
         match reply {
+            Reply::Downloaded {
+                source,
+                items,
+                collections,
+                result,
+            } => {
+                if let Some(result) = result {
+                    self.download_pending = false;
+                    self.download_cancel = None;
+                    self.download_progress = None;
+                    self.download_origin = None;
+                    self.download_result = Some(result);
+                }
+                if self
+                    .source
+                    .as_ref()
+                    .is_some_and(|current| current.same_identity(&source))
+                {
+                    self.downloaded_items = items;
+                    self.downloaded_collections = collections;
+                    if self.view == View::Downloads {
+                        self.update_download_rows();
+                    }
+                }
+            }
+            Reply::DownloadProgress {
+                source,
+                completed,
+                done,
+                total,
+            } => {
+                self.download_progress = Some((done, total));
+                if let Some(item) = completed
+                    && self
+                        .source
+                        .as_ref()
+                        .is_some_and(|current| current.same_identity(&source))
+                    && !self
+                        .downloaded_items
+                        .iter()
+                        .any(|saved| saved.id == item.id)
+                {
+                    self.downloaded_items.push(*item);
+                    if self.view == View::Downloads {
+                        self.update_download_rows();
+                    }
+                }
+            }
             Reply::ReportError { source, error } => {
                 if self
                     .source
@@ -1642,7 +1783,18 @@ impl Browser {
         self.start = start;
         self.busy = !matches!(&view, View::Settings)
             && !matches!(&view, View::Search { term, .. } if term.is_empty());
-        if self.busy {
+        if view == View::Downloads {
+            if let Some(source) = self.source.clone() {
+                self.send(
+                    proxy,
+                    Command::Download {
+                        source,
+                        operation: super::downloads::Operation::List,
+                        cancel: None,
+                    },
+                );
+            }
+        } else if self.busy {
             self.send(proxy, Command::Browse { view, start });
         }
     }
@@ -1700,6 +1852,13 @@ impl Browser {
 
 #[derive(Clone, Debug)]
 pub enum BrowserAction {
+    CancelDownload,
+    SelectDownloadedCollection(Option<String>),
+    PlayDownloaded(usize),
+    Download {
+        source: Source,
+        operation: super::downloads::Operation,
+    },
     Edit {
         source: Source,
         edit: PlaylistEdit,
@@ -1796,6 +1955,47 @@ pub enum BrowserAction {
 impl crate::app::App {
     pub(crate) fn apply_jellyfin_action(&mut self, action: BrowserAction) {
         match action {
+            BrowserAction::SelectDownloadedCollection(collection) => {
+                if self.jellyfin.view == View::Downloads {
+                    self.jellyfin.download_collection = collection;
+                    self.jellyfin.update_download_rows();
+                }
+            }
+            BrowserAction::CancelDownload => {
+                if let Some(cancel) = self.jellyfin.download_cancel.take() {
+                    cancel.notify_one();
+                }
+            }
+            BrowserAction::Download { source, operation } => {
+                if matches!(operation, super::downloads::Operation::RemoveAll)
+                    && !self
+                        .jellyfin
+                        .source
+                        .as_ref()
+                        .is_some_and(|current| current.same_identity(&source))
+                {
+                    return;
+                }
+                if self.jellyfin.download_pending {
+                    self.toast("Wait for the current Jellyfin download to finish.");
+                } else if self.jellyfin.enabled {
+                    let cancel = matches!(operation, super::downloads::Operation::Save { .. })
+                        .then(|| Arc::new(tokio::sync::Notify::new()));
+                    self.jellyfin.download_pending = true;
+                    self.jellyfin.download_origin = cancel
+                        .as_ref()
+                        .map(|_| (source.clone(), self.jellyfin.view.clone()));
+                    self.jellyfin.download_cancel = cancel.clone();
+                    self.jellyfin.send(
+                        &self.applied_jellyfin_proxy(),
+                        Command::Download {
+                            source,
+                            operation,
+                            cancel,
+                        },
+                    );
+                }
+            }
             BrowserAction::Edit { source, edit } => {
                 self.jellyfin
                     .edit(source, edit, &self.applied_jellyfin_proxy())
@@ -1961,10 +2161,10 @@ impl crate::app::App {
                 self.jellyfin_player
                     .play_catalog(source, context, *item, query, index);
             }
-            BrowserAction::Play(id) => {
+            action @ (BrowserAction::Play(_) | BrowserAction::PlayDownloaded(_)) => {
                 let (
                     Some(source),
-                    View::Tracks { album_id, .. },
+                    view,
                     Some(Rows::Items {
                         items,
                         start,
@@ -1978,11 +2178,26 @@ impl crate::app::App {
                 else {
                     return;
                 };
-                let Some(item) = items.iter().find(|item| item.id == id).cloned() else {
+                let (album_id, index) = match (view, action) {
+                    (View::Tracks { album_id, .. }, BrowserAction::Play(id)) => {
+                        let Some(index) = items.iter().position(|item| item.id == id) else {
+                            return;
+                        };
+                        (album_id.clone(), index)
+                    }
+                    (View::Downloads, BrowserAction::PlayDownloaded(index)) => (
+                        self.jellyfin
+                            .download_collection
+                            .clone()
+                            .unwrap_or_else(|| "downloads".into()),
+                        index,
+                    ),
+                    _ => return,
+                };
+                let Some(item) = items.get(index).cloned() else {
                     return;
                 };
                 let source = source.clone();
-                let album_id = album_id.clone();
                 let tracks = (*start == 0 && items.len() as u32 == *total).then(|| items.clone());
                 self.replace_provider_continuation();
                 self.prepare_jellyfin_playback();
@@ -1994,7 +2209,12 @@ impl crate::app::App {
                     self.winamp.eq.clone(),
                     self.local_output.clone(),
                 ));
-                self.jellyfin_player.play(source, album_id, item, tracks);
+                if let Some(tracks) = tracks {
+                    self.jellyfin_player
+                        .play_at(source, album_id, item, Some(tracks), Some(index));
+                } else {
+                    self.jellyfin_player.play(source, album_id, item, None);
+                }
             }
             BrowserAction::PlayShuffled(id) => {
                 self.jellyfin_player.set_shuffle(true);
