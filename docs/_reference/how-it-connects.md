@@ -1091,14 +1091,25 @@ capability decision: refreshing Home tries the request again. Network, sign-in,
 rate-limit and server errors retain their normal error handling. No alternate
 recommendation source is substituted.
 
-## Skipping songs already in a playlist
+### Jellyfin offline downloads
 
-Adding songs checks the destination's cached rows first. A complete playlist,
-or finding every selected song in a partial playlist, answers locally. Otherwise
-the existing Web API duplicate check reads playlist pages until every selected
-URI is found or the playlist ends. A partial cache finding only some of the
-selected songs cannot identify all duplicates. **Skip duplicates** adds only
-selected URIs absent from that answer, in selection order at the requested
-position. Before adding, it also excludes songs now known to be present,
-including songs added while this confirmation was waiting. If every selected
-song already exists, it sends no write.
+Tumlo checks the Jellyfin account's download policy before starting a transfer.
+Originals use `GET /Items/{id}/Download`. The MP3 option also checks audio
+transcoding permission and requests a progressive MP3 from
+`GET /Audio/{id}/stream.mp3`, with a bitrate target of 320 kbps and stream
+copying disabled. Jellyfin can return a lower bitrate based on the source and
+channel count. Both use the configured Jellyfin server, proxy and authenticated
+request headers. Tumlo validates the saved audio with its existing decoder.
+
+Completed audio and track metadata live under `jellyfin-downloads/` in the app
+state directory, scoped to the saved Jellyfin server and account. Transfers run
+one at a time and are limited to 512 MiB per track and 10 GiB of audio per
+account. Completed copies stay until removed. Album removal clears all local
+formats of its downloaded tracks, including copies shared with offline
+playlists. **Remove all downloads** clears the selected account’s download
+directory after confirmation. The Downloads view reads local
+metadata and the saved track order for downloaded albums and playlists.
+Playback opens a completed local file before creating an HTTP range
+reader, preserving the Jellyfin queue identity. A missing or unreadable file
+can fall back to streaming. The stream range cache has its own budget and
+eviction policy.

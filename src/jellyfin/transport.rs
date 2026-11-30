@@ -42,6 +42,7 @@ pub struct Snapshot {
     pub loading: bool,
     pub finished: bool,
     pub approximate_seek: bool,
+    download_audio_format: Option<crate::app::AudioFormat>,
     pub error: Option<String>,
     pub volume: u8,
     pub shuffle: bool,
@@ -307,6 +308,17 @@ impl Transport {
     }
 
     pub fn play(&self, source: Source, album: String, item: Item, tracks: Option<Vec<Item>>) {
+        self.play_at(source, album, item, tracks, None);
+    }
+
+    pub(crate) fn play_at(
+        &self,
+        source: Source,
+        album: String,
+        item: Item,
+        tracks: Option<Vec<Item>>,
+        index: Option<usize>,
+    ) {
         let job = Job {
             source,
             album,
@@ -315,7 +327,7 @@ impl Transport {
             query: None,
             config: self.config.clone(),
             manual: false,
-            context_index: None,
+            context_index: index,
             preserve_order: false,
         };
         let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -746,7 +758,7 @@ impl crate::app::App {
         if Some(source.id.as_str()) != state.source_id.as_deref() {
             return None;
         }
-        let audio_format = item.audio_format();
+        let audio_format = state.download_audio_format.or_else(|| item.audio_format());
         let artists = item
             .artists
             .iter()
@@ -1117,16 +1129,32 @@ fn session(
     epoch: u64,
     cancel: Arc<AtomicBool>,
 ) -> Result<bool, String> {
-    let (client, token) =
-        crate::backend::jellyfin::saved_playback_session(dirs, &job.source, &job.config.proxy)?;
-    let tracks = match &job.known_tracks {
-        Some(tracks) => tracks.clone(),
-        None => {
+    let download = super::downloads::open(dirs, &job.source, &job.item.id);
+    let network = match (&download, &job.known_tracks) {
+        (Some(_), Some(_)) => {
+            crate::backend::jellyfin::validate_saved_source(dirs, &job.source)?;
+            None
+        }
+        (Some(_), None) => {
+            crate::backend::jellyfin::validate_saved_source(dirs, &job.source)?;
+            crate::backend::jellyfin::saved_playback_session(dirs, &job.source, &job.config.proxy)
+                .ok()
+        }
+        (None, _) => Some(crate::backend::jellyfin::saved_playback_session(
+            dirs,
+            &job.source,
+            &job.config.proxy,
+        )?),
+    };
+    let tracks = match (&job.known_tracks, &network) {
+        (Some(tracks), _) => tracks.clone(),
+        (None, None) => vec![job.item.clone()],
+        (None, Some((client, token))) => {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .map_err(|_| "Could not start album lookup.")?;
-            runtime.block_on(async {
+            let loaded = runtime.block_on(async {
                 let mut tracks = Vec::new();
                 loop {
                     if cancel.load(Ordering::SeqCst) {
@@ -1134,7 +1162,7 @@ fn session(
                     }
                     let page = if let Some(query) = &job.query {
                         client
-                            .query(&job.source.user_id, query, tracks.len() as u32, &token)
+                            .query(&job.source.user_id, query, tracks.len() as u32, token)
                             .await
                     } else {
                         client
@@ -1142,7 +1170,7 @@ fn session(
                                 &job.source.user_id,
                                 &job.album,
                                 tracks.len() as u32,
-                                &token,
+                                token,
                             )
                             .await
                     }
@@ -1157,13 +1185,35 @@ fn session(
                         return Ok(tracks);
                     }
                 }
-            })?
+            });
+            match loaded {
+                Ok(tracks) => tracks,
+                Err(_) if download.is_some() => vec![job.item.clone()],
+                Err(error) => return Err(error),
+            }
         }
     };
     {
         let mut state = shared.state.lock().unwrap_or_else(|p| p.into_inner());
         if state.epoch != epoch {
             return Ok(false);
+        }
+        if let Some(local) = &download
+            && local.format == super::downloads::Format::Mp3
+        {
+            let duration_ms = local
+                .decoder
+                .duration_ms()
+                .or_else(|| job.item.duration_ms());
+            let bitrate_kbps = duration_ms
+                .filter(|duration| *duration > 0)
+                .and_then(|duration| {
+                    u32::try_from((local.size * 8 + duration / 2) / duration).ok()
+                });
+            state.snapshot.download_audio_format = Some(crate::app::AudioFormat {
+                bitrate_kbps,
+                sample_rate_hz: Some(local.decoder.sample_rate()),
+            });
         }
         if !job.manual {
             state.snapshot.index = job
@@ -1195,32 +1245,41 @@ fn session(
             );
         }
     }
-    let cache = crate::media::cache::Policy::new(
-        job.config.audio_cache_dir.as_deref(),
-        job.config.audio_cache_limit,
-    )
-    .http
-    .map(|cache| {
-        cache.bind(crate::media::cache::Identity {
-            provider: "jellyfin".into(),
-            source: format!("{}:{}", job.source.id, job.source.server_id),
-            account: job.source.user_id.clone(),
-            item: job.item.id.clone(),
-            representation: "original".into(),
-        })
-    });
-    let source = HttpRangeSource::cached(
-        client
-            .stream_request(&job.item.id, &token, None)
-            .map_err(|error| error.to_string())?,
-        &job.config.proxy,
-        cancel.clone(),
-        cache,
-    )
-    .map_err(|error| error.to_string())?;
-    let transfer = source.metrics.clone();
-    let file_length = source.length();
-    let decoder = AudioDecoder::open(Box::new(source))?;
+    let (decoder, file_length, transfer) = if let Some(local) = download {
+        (
+            local.decoder,
+            local.size,
+            Arc::new(crate::media::http::Metrics::default()),
+        )
+    } else {
+        let (client, token) = network.expect("network session for a streamed track");
+        let cache = crate::media::cache::Policy::new(
+            job.config.audio_cache_dir.as_deref(),
+            job.config.audio_cache_limit,
+        )
+        .http
+        .map(|cache| {
+            cache.bind(crate::media::cache::Identity {
+                provider: "jellyfin".into(),
+                source: format!("{}:{}", job.source.id, job.source.server_id),
+                account: job.source.user_id.clone(),
+                item: job.item.id.clone(),
+                representation: "original".into(),
+            })
+        });
+        let source = HttpRangeSource::cached(
+            client
+                .stream_request(&job.item.id, &token, None)
+                .map_err(|error| error.to_string())?,
+            &job.config.proxy,
+            cancel.clone(),
+            cache,
+        )
+        .map_err(|error| error.to_string())?;
+        let transfer = source.metrics.clone();
+        let file_length = source.length();
+        (AudioDecoder::open(Box::new(source))?, file_length, transfer)
+    };
     let mut decoder = BufferedDecoder::new(decoder, cancel.clone())?;
     let control = AudioControl::new(job.config.buffer_ms);
     let inner = RodioSink::new(

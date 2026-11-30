@@ -5,6 +5,7 @@
 //! except the server-required Quick Connect polling query. Errors omit URLs.
 
 pub mod catalog;
+pub mod downloads;
 pub mod reporting;
 
 use std::ops::Range;
@@ -397,6 +398,76 @@ impl Client {
             .map_err(|_| Error::Network)?;
         if !response.status().is_success() {
             return Err(Error::Http(response.status().as_u16()));
+        }
+        Ok(response)
+    }
+
+    pub(crate) async fn check_download_permission(
+        &self,
+        token: &Token,
+        format: downloads::Format,
+    ) -> Result<(), String> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct User {
+            policy: Policy,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Policy {
+            enable_content_downloading: bool,
+            enable_audio_playback_transcoding: bool,
+        }
+        let request = self
+            .request(Method::GET, &["Users", "Me"], Some(token))
+            .map_err(|error| error.to_string())?;
+        let user: User = self
+            .json(request)
+            .await
+            .map_err(|error| error.to_string())?;
+        if !user.policy.enable_content_downloading {
+            return Err("This Jellyfin account does not allow downloads.".into());
+        }
+        if format == downloads::Format::Mp3 && !user.policy.enable_audio_playback_transcoding {
+            return Err("This Jellyfin account does not allow audio transcoding.".into());
+        }
+        Ok(())
+    }
+
+    async fn download(
+        &self,
+        item: &str,
+        token: &Token,
+        format: downloads::Format,
+    ) -> Result<reqwest::Response, String> {
+        validate_id(item).map_err(|error| error.to_string())?;
+        let route = match format {
+            downloads::Format::Original => ["Items", item, "Download"],
+            downloads::Format::Mp3 => ["Audio", item, "stream.mp3"],
+        };
+        let mut request = self
+            .request(Method::GET, &route, Some(token))
+            .map_err(|error| error.to_string())?;
+        *request.timeout_mut() = Some(Duration::from_secs(600));
+        if format == downloads::Format::Mp3 {
+            let session = format!("{:032x}", rand::random::<u128>());
+            request
+                .url_mut()
+                .query_pairs_mut()
+                .append_pair("audioCodec", "mp3")
+                .append_pair("audioBitRate", "320000")
+                .append_pair("maxAudioChannels", "2")
+                .append_pair("allowAudioStreamCopy", "false")
+                .append_pair("enableAutoStreamCopy", "false")
+                .append_pair("playSessionId", &session);
+        }
+        let response = self
+            .http
+            .execute(request)
+            .await
+            .map_err(|_| Error::Network.to_string())?;
+        if response.status() != reqwest::StatusCode::OK {
+            return Err(Error::Http(response.status().as_u16()).to_string());
         }
         Ok(response)
     }

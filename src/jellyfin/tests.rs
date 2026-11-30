@@ -68,6 +68,18 @@ fn audio_format_falls_back_to_media_source_and_omits_unknown_values() {
 async fn server(
     replies: Vec<(u16, &'static str)>,
 ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+    server_bytes(
+        replies
+            .into_iter()
+            .map(|(code, body)| (code, body.as_bytes()))
+            .collect(),
+    )
+    .await
+}
+
+async fn server_bytes(
+    replies: Vec<(u16, &'static [u8])>,
+) -> (String, tokio::task::JoinHandle<Vec<String>>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}/jellyfin", listener.local_addr().unwrap());
     let task = tokio::spawn(async move {
@@ -104,10 +116,11 @@ async fn server(
             }
             requests.push(String::from_utf8(bytes).unwrap());
             let response = format!(
-                "HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\nLocation: http://127.0.0.1:1/leak\r\n\r\n{body}",
+                "HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\nLocation: http://127.0.0.1:1/leak\r\n\r\n",
                 body.len()
             );
             stream.write_all(response.as_bytes()).await.unwrap();
+            stream.write_all(body).await.unwrap();
         }
         requests
     });
@@ -947,4 +960,192 @@ async fn creating_a_playlist_includes_initial_occurrences_in_one_request() {
         serde_json::from_str(requests[0].split("\r\n\r\n").nth(1).unwrap()).unwrap();
     assert_eq!(body["Ids"], serde_json::json!(["song1", "song1"]));
     assert_eq!(body["IsPublic"], true);
+}
+
+#[tokio::test]
+async fn jellyfin_downloads_survive_disconnect_and_keep_account_scope() {
+    use downloads::Format;
+    let policy =
+        br#"{"Policy":{"EnableContentDownloading":true,"EnableAudioPlaybackTranscoding":true}}"#;
+    let original = include_bytes!("../testdata/jellyfin-tone.wav");
+    let mp3 = include_bytes!("../testdata/jellyfin-tone.mp3");
+    let (address, requests) = server_bytes(vec![
+        (200, policy),
+        (200, original),
+        (200, policy),
+        (200, mp3),
+        (200, original),
+    ])
+    .await;
+    let source = browser::Source {
+        id: "source".into(),
+        nickname: String::new(),
+        server_url: address.clone(),
+        server_id: "server".into(),
+        user_id: "account".into(),
+        device_id: "device".into(),
+    };
+    let root = std::env::temp_dir().join(format!("tumlo-download-{:032x}", rand::random::<u128>()));
+    let dirs = crate::paths::AppDirs {
+        state: root.clone(),
+        config: root.clone(),
+        cache: root.join("cache"),
+    };
+    let original_item: Item =
+        serde_json::from_str(r#"{"Id":"original","Name":"Original"}"#).unwrap();
+    let mp3_item: Item =
+        serde_json::from_str(r#"{"Id":"transcoded","Name":"Transcoded"}"#).unwrap();
+    let client = client(&address);
+    let token = token();
+    for (item, format) in [(&original_item, Format::Original), (&mp3_item, Format::Mp3)] {
+        client
+            .check_download_permission(&token, format)
+            .await
+            .unwrap();
+        downloads::save(&dirs, &source, item, format, &client, &token)
+            .await
+            .unwrap();
+    }
+
+    downloads::save_collection(
+        &dirs,
+        &source,
+        &browser::View::Catalog {
+            query: catalog::Query::PlaylistSongs {
+                playlist: "test-playlist".into(),
+            },
+            name: "Offline playlist".into(),
+        },
+        &[mp3_item.clone(), original_item.clone(), mp3_item.clone()],
+    )
+    .await
+    .unwrap();
+    let other = browser::Source {
+        user_id: "other".into(),
+        ..source.clone()
+    };
+    assert!(downloads::list(&dirs, &other).is_empty());
+    assert!(downloads::open(&dirs, &other, &mp3_item.id).is_none());
+    downloads::save(
+        &dirs,
+        &other,
+        &original_item,
+        Format::Original,
+        &client,
+        &token,
+    )
+    .await
+    .unwrap();
+    let requests = requests.await.unwrap();
+    assert!(requests[1].starts_with("GET /jellyfin/Items/original/Download "));
+    assert!(requests[3].starts_with("GET /jellyfin/Audio/transcoded/stream.mp3?"));
+    assert!(requests[3].contains("audioBitRate=320000"));
+    assert!(requests[3].contains("allowAudioStreamCopy=false"));
+    assert!(
+        !requests[3]
+            .lines()
+            .next()
+            .unwrap()
+            .contains("private-token")
+    );
+    assert_eq!(
+        downloads::list(&dirs, &source),
+        [original_item.clone(), mp3_item.clone()]
+    );
+    let available = downloads::list(&dirs, &source);
+    let collections = downloads::collections(&dirs, &source, &available);
+    assert_eq!(collections[0].name, "Offline playlist");
+    assert_eq!(
+        collections[0].items,
+        ["transcoded", "original", "transcoded"]
+    );
+    let account_directory = std::fs::read_dir(root.join("jellyfin-downloads"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let original_file = std::fs::read_dir(account_directory)
+        .unwrap()
+        .filter_map(Result::ok)
+        .find(|file| file.path().extension().is_some_and(|ext| ext == "original"))
+        .unwrap();
+    assert_eq!(std::fs::read(original_file.path()).unwrap(), original);
+    for (item, bytes) in [
+        (&original_item, original.as_slice()),
+        (&mp3_item, mp3.as_slice()),
+    ] {
+        let mut local = downloads::open(&dirs, &source, &item.id).unwrap();
+        assert_eq!(local.size, bytes.len() as u64);
+        local.decoder.seek_ms(250).unwrap();
+        assert!(local.decoder.next_pcm().unwrap().is_some());
+    }
+    assert!(!dirs.cache.exists());
+    downloads::save_collection(
+        &dirs,
+        &source,
+        &browser::View::Tracks {
+            library_id: "library".into(),
+            library_name: "Music".into(),
+            album_id: "album".into(),
+            name: "Album".into(),
+        },
+        std::slice::from_ref(&original_item),
+    )
+    .await
+    .unwrap();
+    downloads::remove_album(&dirs, &source, "album", &[]).unwrap();
+    assert!(downloads::open(&dirs, &source, &original_item.id).is_none());
+    assert!(downloads::open(&dirs, &source, &mp3_item.id).is_some());
+    downloads::remove_album(&dirs, &source, "album", &[]).unwrap();
+    std::fs::create_dir_all(&dirs.cache).unwrap();
+    let cache_file = dirs.cache.join("stream-cache");
+    std::fs::write(&cache_file, b"cached range").unwrap();
+    downloads::remove_all(&dirs, &source).unwrap();
+    downloads::remove_all(&dirs, &source).unwrap();
+    assert!(downloads::list(&dirs, &source).is_empty());
+    assert!(downloads::collections(&dirs, &source, &[]).is_empty());
+    assert!(downloads::open(&dirs, &other, &original_item.id).is_some());
+    assert_eq!(std::fs::read(cache_file).unwrap(), b"cached range");
+    downloads::remove(&dirs, &other, &original_item.id).unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn jellyfin_downloads_require_content_and_transcode_permissions() {
+    use downloads::Format;
+    let (address, requests) = server(vec![
+        (200, r#"{"Policy":{"EnableContentDownloading":false,"EnableAudioPlaybackTranscoding":true}}"#),
+        (200, r#"{"Policy":{"EnableContentDownloading":true,"EnableAudioPlaybackTranscoding":false}}"#),
+        (200, r#"{"Policy":{"EnableContentDownloading":true,"EnableAudioPlaybackTranscoding":false}}"#),
+    ]).await;
+    let client = client(&address);
+    let token = token();
+    assert!(
+        client
+            .check_download_permission(&token, Format::Mp3)
+            .await
+            .unwrap_err()
+            .contains("allow downloads")
+    );
+    assert!(
+        client
+            .check_download_permission(&token, Format::Mp3)
+            .await
+            .unwrap_err()
+            .contains("allow audio transcoding")
+    );
+    assert!(
+        client
+            .check_download_permission(&token, Format::Original)
+            .await
+            .is_ok()
+    );
+    assert!(
+        requests
+            .await
+            .unwrap()
+            .iter()
+            .all(|request| request.starts_with("GET /jellyfin/Users/Me "))
+    );
 }

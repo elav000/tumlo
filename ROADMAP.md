@@ -242,6 +242,49 @@ queue, links, devices and transport controls.
 Shared cache policy is a separate decision. Combined browsing must not make
 Spotify and Jellyfin metadata, artwork or credentials interchangeable.
 
+## Jellyfin offline downloads
+
+- Tracks, albums and playlists have explicit **Original** and
+  **MP3 (up to 320 kbps)** download actions. The Jellyfin **Downloads** view
+  reads saved track metadata and album or playlist order, including offline.
+  Each completed track gains an offline indicator immediately. The page that
+  started the transfer shows the track count and a stop control. Selecting the
+  same download again reuses completed copies of the requested format.
+- Remove a download from a track or album menu. **Remove all downloads** in
+  Downloads asks for confirmation and clears the current account’s local
+  copies. Downloads and the streaming cache have separate storage.
+- Replace the dedicated Downloads page with a **Downloaded only** mode in the
+  existing Jellyfin Library. Reuse the normal browsing and track views, backed
+  by saved track and collection metadata while offline. The current album
+  filters in Downloads can stay until that change.
+- [Finamp's download URL builder](https://github.com/finamp-app/finamp/blob/efea1fa3a40859754f9945a05a96ef51dc1a6e1f/lib/services/jellyfin_api_helper.dart#L1305-L1344)
+  uses Jellyfin's original-file endpoint and Universal Audio for transcoded
+  downloads. For Tumlo, use Jellyfin's
+  [permission-checked download endpoint](https://github.com/jellyfin/jellyfin/blob/master/Jellyfin.Api/Controllers/LibraryController.cs)
+  (`GET /Items/{id}/Download`) for Originals. Request a single progressive
+  MP3 response at up to 320 kbps from
+  [Jellyfin's audio stream endpoint](https://github.com/jellyfin/jellyfin/blob/master/Jellyfin.Api/Controllers/AudioController.cs)
+  (`GET /Audio/{id}/stream.mp3`) with stream copying disabled.
+  [Jellyfin can cap the bitrate by channel count](https://github.com/jellyfin/jellyfin/blob/master/MediaBrowser.Controller/MediaEncoding/EncodingHelper.cs),
+  so the download action should describe 320 kbps as a requested maximum.
+  Honor Jellyfin's
+  download permission for both choices and surface disabled transcoding or
+  unsupported original codecs. Tumlo's current decoder supports MP3, FLAC
+  and PCM/WAV.
+- Store complete files separately from the evictable HTTP range cache. Key
+  files by Jellyfin server, account, item and encoding profile. Stream writes
+  on a background worker, bound concurrency and disk usage, publish files
+  atomically after completion, and keep completed downloads until removal.
+  Prefer an available local file in the existing Jellyfin decoder and output
+  pipeline, retaining each queue entry's provider identity. Keep downloads
+  scoped to the selected Jellyfin account, including offline.
+- Reviewed the download and removal controls in the macOS debug build.
+  Automated checks cover permissions, original-file integrity, offline
+  decoding and seeking, and account-scoped removal. Validate server-side
+  encoding and interrupted transfers across supported Jellyfin versions, and
+  verify offline playback after a restart with networking disabled. Persist
+  artwork with downloads if the shared artwork cache does not cover offline use.
+
 ## Later work
 
 - Plex or other sources can follow Combined provider browsing through the same
@@ -251,11 +294,6 @@ Spotify and Jellyfin metadata, artwork or credentials interchangeable.
   discovery and selection platform-specific, apply it only to app-owned local
   audio, preserve provider-owned remote device routing, and validate latency,
   disappearing routes and multi-room destinations on real hardware.
-- Jellyfin offline downloads are a separate later feature. Design storage
-  limits, eviction, server transcoding profiles (including an MP3 compatibility
-  option), original-file downloads, availability indicators and offline account
-  behavior before implementation. The cache must remain server/account scoped
-  and must not be treated as the mixed queue's playback identity.
 
 Incremental delivery within a partially received HTTP range is deferred. Revisit
 only if timing data shows the Jellyfin server delivers useful body bytes before

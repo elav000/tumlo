@@ -19,6 +19,7 @@ pub struct ProviderRowActions {
     pub current: bool,
     pub playing: bool,
     pub loading: bool,
+    pub downloaded: bool,
     pub menu: Vec<(String, Action)>,
     pub playlists: Arc<Vec<(super::ItemReference, String)>>,
     pub playlist_item: super::ItemReference,
@@ -324,6 +325,7 @@ impl App {
     }
 
     pub(crate) fn provider_detail_controls(&self) -> Option<DetailControls> {
+        use crate::jellyfin::downloads::{Format, Operation, Selection};
         use crate::jellyfin::{
             browser::{BrowserAction as A, Rows, View},
             catalog::Query,
@@ -347,7 +349,9 @@ impl App {
             }) = &self.jellyfin.rows
         {
             let action = items.first().map(|first| {
-                if matches!(view, View::Tracks { .. }) {
+                if *view == View::Downloads {
+                    Action::Jellyfin(A::PlayDownloaded(0))
+                } else if matches!(view, View::Tracks { .. }) {
                     Action::Jellyfin(A::Play(first.id.clone()))
                 } else {
                     Action::Jellyfin(A::PlayItem {
@@ -608,6 +612,76 @@ impl App {
                     }),
                 });
             }
+        }
+        if matches!(
+            view,
+            View::Tracks { .. }
+                | View::Catalog {
+                    query: Query::PlaylistSongs { .. },
+                    ..
+                }
+        ) && matches!(&self.jellyfin.rows, Some(Rows::Items { total, .. }) if *total > 0)
+        {
+            controls.menu.extend(
+                [
+                    ("Download original", Format::Original),
+                    ("Download MP3 (up to 320 kbps)", Format::Mp3),
+                ]
+                .into_iter()
+                .map(|(label, format)| DetailMenuItem {
+                    label: gettext(self.locale, label).into_owned(),
+                    icon: crate::theme::Icon::Download,
+                    action: Action::Jellyfin(A::Download {
+                        source: source.clone(),
+                        operation: Operation::Save {
+                            selection: Selection::Collection(view.clone()),
+                            format,
+                        },
+                    }),
+                    separator_before: format == Format::Original,
+                    enabled: !self.jellyfin.download_pending,
+                }),
+            );
+        }
+        if let View::Tracks { album_id, .. } = view {
+            let visible_tracks = match &self.jellyfin.rows {
+                Some(Rows::Items { items, .. }) => {
+                    items.iter().map(|item| item.id.clone()).collect()
+                }
+                _ => Vec::new(),
+            };
+            if crate::jellyfin::downloads::album_downloads(
+                album_id,
+                &visible_tracks,
+                &self.jellyfin.downloaded_items,
+                &self.jellyfin.downloaded_collections,
+            )
+            .next()
+            .is_some()
+            {
+                controls.menu.push(DetailMenuItem {
+                    label: gettext(self.locale, "Remove download").into_owned(),
+                    icon: crate::theme::Icon::Trash,
+                    action: Action::Jellyfin(A::Download {
+                        source: source.clone(),
+                        operation: Operation::RemoveAlbum {
+                            id: album_id.clone(),
+                            visible_tracks,
+                        },
+                    }),
+                    separator_before: false,
+                    enabled: !self.jellyfin.download_pending,
+                });
+            }
+        }
+        if *view == View::Downloads
+            && !self.jellyfin.downloaded_items.is_empty()
+            && !self.jellyfin.download_pending
+        {
+            controls.buttons.push(DetailButton {
+                label: gettext(self.locale, "Remove all downloads…").into_owned(),
+                action: Action::ShowDialog(Dialog::ConfirmRemoveJellyfinDownloads(source.clone())),
+            });
         }
         controls.menu.push(DetailMenuItem {
             label: crate::i18n::gettext(self.locale, "Refresh").into_owned(),
@@ -872,6 +946,12 @@ impl App {
 
         let filter = self.jellyfin.filter.clone();
         let mut rows = Vec::new();
+        let downloaded_ids: std::collections::HashSet<&str> = self
+            .jellyfin
+            .downloaded_items
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect();
         for (index, item) in items
             .iter()
             .enumerate()
@@ -884,7 +964,9 @@ impl App {
                     current.id == item.id
                         && current.details.playlist_item_id == item.details.playlist_item_id
                 });
-            let play = if matches!(
+            let play = if self.jellyfin.view == crate::jellyfin::browser::View::Downloads {
+                Action::Jellyfin(A::PlayDownloaded(index))
+            } else if matches!(
                 self.jellyfin.view,
                 crate::jellyfin::browser::View::Tracks { .. }
             ) {
@@ -912,7 +994,39 @@ impl App {
             };
             let artist_navigation =
                 provider_artist_navigation(&source, artist_library.as_deref(), item);
+            use crate::jellyfin::downloads::{Format, Operation, Selection};
+            let downloaded = downloaded_ids.contains(item.id.as_str());
             let mut menu = Vec::new();
+            if self.jellyfin.view != crate::jellyfin::browser::View::Downloads {
+                menu.extend(
+                    [
+                        ("Download original", Format::Original),
+                        ("Download MP3 (up to 320 kbps)", Format::Mp3),
+                    ]
+                    .into_iter()
+                    .map(|(label, format)| {
+                        (
+                            gettext(self.locale, label).into_owned(),
+                            Action::Jellyfin(A::Download {
+                                source: source.clone(),
+                                operation: Operation::Save {
+                                    selection: Selection::Track(Box::new(item.clone())),
+                                    format,
+                                },
+                            }),
+                        )
+                    }),
+                );
+            }
+            if downloaded {
+                menu.push((
+                    gettext(self.locale, "Remove download").into_owned(),
+                    Action::Jellyfin(A::Download {
+                        source: source.clone(),
+                        operation: Operation::Remove(item.id.clone()),
+                    }),
+                ));
+            }
             if let Some(crate::jellyfin::catalog::Query::PlaylistSongs { playlist }) = &query
                 && let Some(entry) = &item.details.playlist_item_id
             {
@@ -993,6 +1107,7 @@ impl App {
                     current,
                     playing: state.playing,
                     loading: state.loading,
+                    downloaded,
                     menu,
                     playlists: playlists.clone(),
                     playlist_loading: self.jellyfin.playlists_loading,
