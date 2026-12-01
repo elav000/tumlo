@@ -24,6 +24,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Jellyfin").font(theme::bold(30.0)).color(palette.text));
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button(crate::i18n::gettext(app.locale, "Offline")).clicked() {
+                        app.actions.push(Action::Offline(crate::provider::offline::OfflineAction::Select));
+                    }
                     if ui.button("Use Spotify").clicked() {
                         actions.push(A::Select(crate::provider::Provider::Spotify));
                     }

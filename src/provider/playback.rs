@@ -108,6 +108,7 @@ impl App {
         match self.catalog_scope() {
             CatalogScope::All => spotify::activate(self),
             CatalogScope::Separate => self.activate_selected_provider(),
+            CatalogScope::Offline => {}
         }
     }
 
@@ -213,9 +214,16 @@ impl App {
                 context,
                 query,
                 rows,
-            } => {
-                jellyfin::execute_continuation(self, &source, &account, context, query, rows, index)
-            }
+                local_only,
+            } => jellyfin::execute_continuation(
+                self,
+                (&source, &account),
+                context,
+                query,
+                rows,
+                index,
+                local_only,
+            ),
         }
     }
 }

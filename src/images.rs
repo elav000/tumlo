@@ -105,6 +105,10 @@ fn is_artwork(uri: &str) -> bool {
         || uri.starts_with("http://")
         || uri.starts_with(crate::local_tags::ART_SCHEME)
         || provider_parts(uri).is_some()
+        || uri
+            .strip_prefix("cached:")
+            .and_then(provider_parts)
+            .is_some()
 }
 
 /// Private provider artwork uses stable references, never credential-bearing URLs.
@@ -580,7 +584,10 @@ impl Inner {
         {
             return Ok(Arc::clone(bytes));
         }
-        let path = self.cache_path(url);
+        let cache_only = url
+            .strip_prefix("cached:")
+            .filter(|uri| provider_parts(uri).is_some());
+        let path = self.cache_path(cache_only.unwrap_or(url));
         if let Some(file) = crate::local_tags::art_path(url) {
             return self.read_local(url, file, path).await;
         }
@@ -593,6 +600,7 @@ impl Inner {
         .flatten();
         let bytes: Arc<[u8]> = match cached {
             Some(bytes) if !bytes.is_empty() => Arc::from(bytes),
+            _ if cache_only.is_some() => return Err("Artwork is unavailable offline.".into()),
             _ => {
                 // Read before asking: a discard while the request is out may
                 // be of the same bad bytes this response brings.
@@ -1625,6 +1633,11 @@ mod tests {
                     calls: calls.clone(),
                 }),
             );
+            assert_eq!(
+                loader.fetch(&format!("cached:{uri}")).await.unwrap_err(),
+                "Artwork is unavailable offline."
+            );
+            assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
             assert_eq!(&*loader.fetch(uri).await.unwrap(), expected);
             server.await.unwrap();
             wait_for_artwork_file(&loader.inner.cache_path(uri), expected).await;
@@ -1640,6 +1653,12 @@ mod tests {
         drop(loader);
         let loader = artwork_test_loader(&runtime, dir.clone());
         // No provider or server exists now: this must come from the shared cache.
+        assert_eq!(
+            &*runtime
+                .block_on(loader.fetch(&format!("cached:{uri}")))
+                .unwrap(),
+            expected,
+        );
         assert_eq!(&*runtime.block_on(loader.fetch(uri)).unwrap(), expected);
         assert!(
             runtime

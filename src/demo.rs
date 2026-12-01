@@ -15105,8 +15105,89 @@ mod tests {
     }
 
     #[test]
+    fn offline_source_uses_saved_library_search_and_preserves_provider_identity() {
+        use crate::jellyfin::{browser::Rows, downloads::Collection};
+        use crate::provider::{
+            CatalogScope, CentralPage, MediaKind,
+            offline::{OfflineAction, OfflinePage},
+        };
+        let (ctx, mut app) = accessible_app("offline-source");
+        app.jellyfin.demo("jellyfin-tracks");
+        let source = app.jellyfin.source.clone().unwrap();
+        let saved_provider = app.selected_provider();
+        let native_page = app.jellyfin.view.clone();
+        let Some(Rows::Items { items, .. }) = &app.jellyfin.rows else {
+            panic!("expected album tracks");
+        };
+        let mut first = items[0].clone();
+        first.name = Some("Offline first song".into());
+        first.album_id = Some("saved-album".into());
+        first.album = Some("Saved album".into());
+        let second = items[1].clone();
+        app.jellyfin.downloaded_items = vec![first.clone(), second.clone()];
+        app.jellyfin.downloaded_collections = vec![Collection {
+            key: "playlist:offline-list".into(),
+            name: "Saved playlist".into(),
+            items: vec![second.id.clone(), first.id.clone(), second.id.clone()],
+        }];
+
+        let original_playback = app.playback_stamp();
+        app.apply(Action::Offline(OfflineAction::Select), &ctx);
+        assert_eq!(app.catalog_scope(), CatalogScope::Offline);
+        assert_eq!(app.selected_provider(), saved_provider);
+        assert_eq!(app.playback_stamp(), original_playback);
+        assert_eq!(app.jellyfin.view, native_page);
+        assert_eq!(app.central_page_presentation().route, CentralPage::Offline);
+        let library = app.provider_library().unwrap();
+        assert!(
+            library
+                .items
+                .iter()
+                .any(|entry| entry.name == "Saved album")
+        );
+        let playlist = app
+            .offline_cards(MediaKind::Playlist, "saved")
+            .pop()
+            .unwrap();
+        app.apply(playlist.open, &ctx);
+        let tracks = app.offline_tracks(app.offline_library.page());
+        assert_eq!(
+            tracks.iter().map(|track| &track.id).collect::<Vec<_>>(),
+            [&second.id, &first.id, &second.id]
+        );
+
+        app.apply(Action::Search("Offline first".into()), &ctx);
+        assert_eq!(app.offline_library.page(), &OfflinePage::Search);
+        let tracks = app.offline_tracks(app.offline_library.page());
+        assert_eq!(tracks, [first]);
+        let rows = app.provider_detail_tracks(&tracks, 0, None, "downloads");
+        assert_eq!(
+            rows[0].actions.stamp,
+            crate::provider::ProviderStamp::jellyfin(&source)
+        );
+        assert!(matches!(
+            rows[0].actions.play,
+            Action::Offline(OfflineAction::Play { .. })
+        ));
+        assert!(rows[0].actions.downloaded);
+        let text = view_frame(
+            &ctx,
+            &mut app,
+            vec![],
+            crate::ui::collection::offline_library,
+        );
+        assert!(text.iter().any(|(label, _)| label == "Offline first song"));
+        app.apply(Action::Back, &ctx);
+        assert!(matches!(
+            app.offline_library.page(),
+            OfflinePage::Collection { .. }
+        ));
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn jellyfin_downloads_use_the_shared_track_view_and_keep_provider_identity() {
-        use crate::jellyfin::browser::{BrowserAction, Rows, View};
+        use crate::jellyfin::browser::{BrowserAction, Rows};
         let (ctx, mut app) = accessible_app("jellyfin-downloads");
         app.jellyfin.demo("jellyfin-tracks");
         let Some(Rows::Items { items, .. }) = &app.jellyfin.rows else {
@@ -15167,37 +15248,42 @@ mod tests {
                 1,
             );
         }
-        app.jellyfin.view = View::Downloads;
-        let painted = view_frame(&ctx, &mut app, vec![], crate::ui::collection::provider);
+        app.apply(
+            Action::Offline(crate::provider::offline::OfflineAction::Select),
+            &ctx,
+        );
+        let painted = view_frame(
+            &ctx,
+            &mut app,
+            vec![],
+            crate::ui::collection::offline_library,
+        );
         assert!(
             !painted
                 .iter()
                 .any(|(label, _)| label == "1 of 3 tracks downloaded")
         );
-
         app.jellyfin.download_pending = false;
         app.jellyfin.download_cancel = None;
         app.jellyfin.download_progress = None;
 
-        app.jellyfin.view = View::Downloads;
-        app.jellyfin.rows = Some(Rows::Items {
-            items: vec![item.clone()],
-            start: 0,
-            total: 1,
-        });
-        let painted = view_frame(&ctx, &mut app, vec![], crate::ui::collection::provider);
-        let controls = app.provider_detail_controls().unwrap();
-        assert!(controls.buttons.iter().any(|button| matches!(
-            &button.action,
-            Action::ShowDialog(Dialog::ConfirmRemoveJellyfinDownloads(account))
+        let painted = view_frame(
+            &ctx,
+            &mut app,
+            vec![],
+            crate::ui::collection::offline_library,
+        );
+        assert!(matches!(
+            app.offline_download_controls(),
+            Some(Action::ShowDialog(Dialog::ConfirmRemoveJellyfinDownloads(account)))
                 if account.same_identity(&source)
-        )));
+        ));
         assert!(
             painted
                 .iter()
                 .any(|(label, _)| label == "Remove all downloads…")
         );
-        assert!(painted.iter().any(|(label, _)| label == "Downloads"));
+        assert!(painted.iter().any(|(label, _)| label == "Offline"));
         assert!(
             painted
                 .iter()
@@ -15248,9 +15334,9 @@ mod tests {
             .find(|(text, _)| text == "Spotify")
             .unwrap()
             .1;
-        let jellyfin_rect = provider_layout
+        let offline_rect = provider_layout
             .iter()
-            .find(|(text, _)| text == "Jellyfin")
+            .find(|(text, _)| text == "Offline")
             .unwrap()
             .1;
         let sign_in_rect = provider_layout
@@ -15258,7 +15344,7 @@ mod tests {
             .find(|(text, _)| text == "Sign in with Spotify")
             .unwrap()
             .1;
-        let provider_buttons_center = (spotify_rect.center().x + jellyfin_rect.center().x) / 2.0;
+        let provider_buttons_center = (spotify_rect.left() + offline_rect.right()) / 2.0;
         assert!(
             (provider_buttons_center - provider_label.center().x).abs() < 2.0,
             "provider buttons should be centered in the login window"
@@ -15268,6 +15354,7 @@ mod tests {
             "Spotify sign-in button should be centered in the login window"
         );
         accessible_node(&tree, "Spotify", Role::Button);
+        accessible_node(&tree, "Offline", Role::Button);
         let jellyfin = accessible_node(&tree, "Jellyfin", Role::Button);
         accessible_frame(
             &ctx,

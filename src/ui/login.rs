@@ -229,7 +229,7 @@ fn sign_in_column(app: &mut App, ui: &mut egui::Ui, connecting: bool, beside: Op
         theme::text(ui, "Provider", theme::medium(12.0), palette.secondary);
         ui.horizontal(|ui| {
             let button_padding = Vec2::new(18.0, 8.0);
-            let button_width = ["Spotify", "Jellyfin"]
+            let button_width = ["Spotify", "Jellyfin", "Offline"]
                 .iter()
                 .map(|label| {
                     ui.painter()
@@ -239,7 +239,7 @@ fn sign_in_column(app: &mut App, ui: &mut egui::Ui, connecting: bool, beside: Op
                         + button_padding.x * 2.0
                 })
                 .sum::<f32>()
-                + ui.spacing().item_spacing.x;
+                + ui.spacing().item_spacing.x * 2.0;
             ui.add_space((ui.available_width() - button_width).max(0.0) / 2.0);
             if theme::pill_button(
                 ui,
@@ -269,8 +269,21 @@ fn sign_in_column(app: &mut App, ui: &mut egui::Ui, connecting: bool, beside: Op
                     ),
                 ));
             }
+            if theme::pill_button(ui, &palette, &gettext(locale, "Offline"), false).clicked() {
+                app.actions.push(Action::Offline(
+                    crate::provider::offline::OfflineAction::Select,
+                ));
+            }
         });
         ui.add_space(12.0);
+    } else if app.jellyfin.enabled {
+        ui.vertical_centered(|ui| {
+            if theme::pill_button(ui, &palette, &gettext(locale, "Offline"), false).clicked() {
+                app.actions.push(Action::Offline(
+                    crate::provider::offline::OfflineAction::Select,
+                ));
+            }
+        });
     }
     match &app.auth {
         AuthStatus::WaitingForBrowser { url } => {

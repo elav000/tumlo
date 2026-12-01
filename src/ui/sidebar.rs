@@ -1145,7 +1145,7 @@ fn nav_row(
 /// Playlist ownership and text filters are applied before ordering and pin placement.
 fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
     let palette = app.palette;
-    if app.jellyfin.enabled {
+    if app.jellyfin.enabled && app.catalog_scope() != crate::provider::CatalogScope::Offline {
         if app.jellyfin.provider == crate::provider::Provider::Jellyfin
             && app.jellyfin.source.is_none()
         {
@@ -1181,25 +1181,6 @@ fn contents(app: &mut App, ui: &mut egui::Ui, grid_art: Option<Rect>) {
                 .as_ref()
                 .map_or(Action::Open(Page::Home), |data| data.home.clone()),
         );
-    }
-    if app.catalog_scope() == crate::provider::CatalogScope::Separate
-        && app.jellyfin.provider == crate::provider::Provider::Jellyfin
-        && app.jellyfin.source.is_some()
-        && nav_row(
-            ui,
-            &palette,
-            Icon::Download,
-            &gettext(locale, "Downloads"),
-            app.jellyfin.view == crate::jellyfin::browser::View::Downloads,
-        )
-        .clicked()
-    {
-        app.actions.push(Action::Jellyfin(
-            crate::jellyfin::browser::BrowserAction::Browse {
-                view: crate::jellyfin::browser::View::Downloads,
-                start: 0,
-            },
-        ));
     }
     if nav_row(
         ui,

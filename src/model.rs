@@ -1181,6 +1181,7 @@ pub enum Action {
         library: Option<String>,
     },
     ProviderLibrary(crate::provider::LibraryAction),
+    Offline(crate::provider::offline::OfflineAction),
     Jellyfin(crate::jellyfin::browser::BrowserAction),
     Open(Page),
     /// Opens the radio of a song shown in a list, after caching the row's

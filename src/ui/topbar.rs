@@ -144,7 +144,7 @@ fn provider_menu(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
             palette,
             Icon::LayoutGrid,
             &gettext(locale, "All providers"),
-            !separate,
+            app.catalog_scope() == crate::provider::CatalogScope::All,
         )
     {
         app.actions.push(Action::Jellyfin(
@@ -160,6 +160,18 @@ fn provider_menu(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
     ) {
         app.actions.push(Action::Jellyfin(
             crate::jellyfin::browser::BrowserAction::Select(Provider::Spotify),
+        ));
+    }
+
+    if super::widgets::menu_item_selected(
+        ui,
+        palette,
+        Icon::Download,
+        &gettext(locale, "Offline"),
+        app.catalog_scope() == crate::provider::CatalogScope::Offline,
+    ) {
+        app.actions.push(Action::Offline(
+            crate::provider::offline::OfflineAction::Select,
         ));
     }
 
@@ -528,28 +540,31 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.add_space(window_controls.topbar_width);
                 ui.add_space(super::widgets::PAGE_PADDING);
                 // Account.
-                let (name, avatar) = if provider {
-                    (
-                        app.jellyfin
-                            .source
+                let (name, avatar) =
+                    if app.catalog_scope() == crate::provider::CatalogScope::Offline {
+                        (gettext(locale, "Offline").into_owned(), None)
+                    } else if provider {
+                        (
+                            app.jellyfin
+                                .source
+                                .as_ref()
+                                .map(|source| source.nickname.trim())
+                                .filter(|nickname| !nickname.is_empty())
+                                .unwrap_or("Jellyfin")
+                                .to_owned(),
+                            None,
+                        )
+                    } else {
+                        app.user
                             .as_ref()
-                            .map(|source| source.nickname.trim())
-                            .filter(|nickname| !nickname.is_empty())
-                            .unwrap_or("Jellyfin")
-                            .to_owned(),
-                        None,
-                    )
-                } else {
-                    app.user
-                        .as_ref()
-                        .map(|user| {
-                            (
-                                user.name().to_string(),
-                                pick_image(&user.images, app.art_px(28.0)).map(str::to_string),
-                            )
-                        })
-                        .unwrap_or_default()
-                };
+                            .map(|user| {
+                                (
+                                    user.name().to_string(),
+                                    pick_image(&user.images, app.art_px(28.0)).map(str::to_string),
+                                )
+                            })
+                            .unwrap_or_default()
+                    };
                 let (rect, response) =
                     ui.allocate_exact_size(Vec2::splat(AVATAR_SIZE), Sense::click());
                 let account_label = if name.is_empty() {

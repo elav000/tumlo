@@ -92,6 +92,7 @@ struct Job {
     /// `known_tracks` already follows the provider's saved playback order.
     /// Keep that order even while the visible shuffle mode remains enabled.
     preserve_order: bool,
+    local_only: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -113,6 +114,8 @@ struct SavedPlayback {
     shuffle: bool,
     #[serde(default)]
     repeat: crate::player::RepeatMode,
+    #[serde(default)]
+    local_only: bool,
 }
 
 const SAVED_LIMIT: u64 = 16 * 1024 * 1024;
@@ -257,6 +260,7 @@ impl Transport {
                 history: state.controller.history.clone(),
                 shuffle: state.snapshot.shuffle,
                 repeat: state.snapshot.repeat,
+                local_only: job.local_only,
             });
         drop(state);
         let bytes =
@@ -302,6 +306,11 @@ impl Transport {
         }
     }
 
+    pub(crate) fn local_context(&self) -> bool {
+        let state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        state.template.as_ref().is_some_and(|job| job.local_only)
+    }
+
     pub(crate) fn context_query(&self) -> Option<super::catalog::Query> {
         let state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
         state.template.as_ref().and_then(|job| job.query.clone())
@@ -319,6 +328,29 @@ impl Transport {
         tracks: Option<Vec<Item>>,
         index: Option<usize>,
     ) {
+        self.play_context(source, album, item, tracks, index, false);
+    }
+
+    pub(crate) fn play_local(
+        &self,
+        source: Source,
+        context: String,
+        item: Item,
+        tracks: Vec<Item>,
+        index: usize,
+    ) {
+        self.play_context(source, context, item, Some(tracks), Some(index), true);
+    }
+
+    fn play_context(
+        &self,
+        source: Source,
+        album: String,
+        item: Item,
+        tracks: Option<Vec<Item>>,
+        index: Option<usize>,
+        local_only: bool,
+    ) {
         let job = Job {
             source,
             album,
@@ -329,6 +361,7 @@ impl Transport {
             manual: false,
             context_index: index,
             preserve_order: false,
+            local_only,
         };
         let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
         state.controller.history.clear();
@@ -354,6 +387,7 @@ impl Transport {
             manual: false,
             context_index: index,
             preserve_order: false,
+            local_only: false,
         };
         let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
         state.controller.history.clear();
@@ -376,6 +410,7 @@ impl Transport {
         item: Item,
         tracks: Vec<Item>,
         query: Option<super::catalog::Query>,
+        local_only: bool,
     ) {
         let job = Job {
             source,
@@ -387,6 +422,7 @@ impl Transport {
             manual: false,
             context_index: Some(0),
             preserve_order: true,
+            local_only,
         };
         let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
         state.controller.history.clear();
@@ -1049,6 +1085,7 @@ fn restore(dirs: &AppDirs, shared: &Shared, config: &EngineConfig) {
         manual: saved.context.current_is_manual,
         context_index: Some(saved.context.index),
         preserve_order: false,
+        local_only: saved.local_only,
     });
     state.controller.history = saved.history;
     let volume = state.snapshot.volume;
@@ -1130,6 +1167,9 @@ fn session(
     cancel: Arc<AtomicBool>,
 ) -> Result<bool, String> {
     let download = super::downloads::open(dirs, &job.source, &job.item.id);
+    if job.local_only && !job.manual && download.is_none() {
+        return Err("This Jellyfin download is missing or unreadable.".into());
+    }
     let network = match (&download, &job.known_tracks) {
         (Some(_), Some(_)) => {
             crate::backend::jellyfin::validate_saved_source(dirs, &job.source)?;
@@ -1630,6 +1670,31 @@ mod tests {
     }
 
     #[test]
+    fn offline_context_cannot_fall_back_to_streaming_when_a_file_is_missing() {
+        let transport = transport();
+        let track = item("offline-missing");
+        transport.play_local(source(), "album".into(), track.clone(), vec![track], 0);
+        let state = transport.shared.state.lock().unwrap();
+        let job = state.template.clone().unwrap();
+        let epoch = state.epoch;
+        let cancel = state.cancel.clone();
+        drop(state);
+        let root = std::env::temp_dir().join(format!(
+            "tumlo-missing-download-{:032x}",
+            rand::random::<u128>()
+        ));
+        let dirs = AppDirs {
+            state: root.clone(),
+            config: root.clone(),
+            cache: root,
+        };
+        assert_eq!(
+            session(&dirs, &transport.shared, &job, epoch, cancel).unwrap_err(),
+            "This Jellyfin download is missing or unreadable."
+        );
+    }
+
+    #[test]
     fn continuation_keeps_saved_order_while_shuffle_remains_visible() {
         let transport = transport();
         transport.set_shuffle(true);
@@ -1644,6 +1709,7 @@ mod tests {
             tracks[0].clone(),
             tracks.clone(),
             Some(query.clone()),
+            false,
         );
 
         let state = transport.shared.state.lock().unwrap();

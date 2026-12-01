@@ -3883,6 +3883,156 @@ fn catalog_matches(item: &crate::jellyfin::Item, filter: &str) -> bool {
             .any(|artist| artist.to_lowercase().contains(&filter))
 }
 
+/// The Offline catalog supplies rows to the same Library and detail widgets.
+pub fn offline_library(app: &mut App, ui: &mut egui::Ui) {
+    use crate::provider::{
+        MediaKind,
+        detail::{
+            DetailButton, DetailControls, DetailMenuItem, DetailPrimaryAction, ProviderDetailHeader,
+        },
+        offline::OfflinePage,
+    };
+    let page = app.offline_library.page().clone();
+    let collection = match &page {
+        OfflinePage::Collection { reference, kind } => {
+            app.offline_collection_item(reference, *kind)
+        }
+        _ => None,
+    };
+    if let Some(entry) = collection {
+        let kind = match entry.kind {
+            MediaKind::Artist => "Artist",
+            MediaKind::Playlist => "Playlist",
+            _ => "Album",
+        };
+        let header = ProviderDetailHeader {
+            title: entry.name,
+            kind: gettext(app.locale, kind).into_owned(),
+            artwork: entry.artwork,
+            description: None,
+            artists: (!entry.subtitle.is_empty())
+                .then_some((entry.subtitle, None))
+                .into_iter()
+                .collect(),
+            year: None,
+            songs: None,
+            origin: None,
+            round: entry.round,
+        };
+        detail_hero(
+            app,
+            ui,
+            &header,
+            HeroImages {
+                image: header.artwork.as_deref(),
+                ..Default::default()
+            },
+        );
+    } else {
+        let title = match &page {
+            OfflinePage::Home => "Offline",
+            OfflinePage::Search => "Search",
+            OfflinePage::Collection { .. } => "Downloads",
+            OfflinePage::Settings => return,
+        };
+        theme::text(
+            ui,
+            gettext(app.locale, title),
+            theme::bold(28.0),
+            app.palette.text,
+        );
+        ui.add_space(14.0);
+    }
+    if app.jellyfin.download_index_loading() {
+        widgets::loading_row(ui, &app.palette, app.locale);
+    }
+    let tracks = app.offline_tracks(&page);
+    let rows = app.provider_detail_tracks(&tracks, 0, None, "downloads");
+    if let OfflinePage::Collection { reference, kind } = &page {
+        let menu = (*kind == MediaKind::Album)
+            .then(|| app.remove_offline_album(reference, &tracks))
+            .flatten()
+            .map(|action| DetailMenuItem {
+                label: gettext(app.locale, "Remove download").into_owned(),
+                icon: Icon::Trash,
+                action,
+                separator_before: false,
+                enabled: true,
+            })
+            .into_iter()
+            .collect();
+        let primary = rows.first().map(|row| DetailPrimaryAction {
+            label: gettext(app.locale, "Play").into_owned(),
+            action: Some(row.actions.play.clone()),
+            pending: false,
+            playing: false,
+            disabled_reason: None,
+        });
+        detail_controls(
+            app,
+            ui,
+            DetailControls {
+                primary,
+                buttons: Vec::new(),
+                menu,
+                compact: false,
+            },
+            |_, _| {},
+        );
+    }
+    if page == OfflinePage::Home {
+        if let Some(action) = app.offline_download_controls() {
+            detail_controls(
+                app,
+                ui,
+                DetailControls {
+                    primary: None,
+                    buttons: vec![DetailButton {
+                        label: gettext(app.locale, "Remove all downloads…").into_owned(),
+                        action,
+                    }],
+                    menu: Vec::new(),
+                    compact: true,
+                },
+                |_, _| {},
+            );
+        }
+        let cards = app.offline_home_cards();
+        super::library::item_grid(app, ui, &cards);
+    }
+    let mut found_cards = false;
+    if page == OfflinePage::Search {
+        let query = app.offline_library.query.clone();
+        if query.trim().is_empty() {
+            return;
+        }
+        for (kind, label) in [
+            (MediaKind::Album, "Albums"),
+            (MediaKind::Playlist, "Playlists"),
+            (MediaKind::Artist, "Artists"),
+        ] {
+            let cards = app.offline_cards(kind, &query);
+            if !cards.is_empty() {
+                found_cards = true;
+                theme::section_title(ui, &app.palette, &gettext(app.locale, label));
+                super::library::item_grid(app, ui, &cards);
+            }
+        }
+    }
+    if !rows.is_empty() {
+        if !matches!(page, OfflinePage::Collection { .. }) {
+            theme::section_title(ui, &app.palette, &gettext(app.locale, "Songs"));
+        }
+        provider_tracks(app, ui, &rows);
+    } else if !found_cards && !app.jellyfin.download_index_loading() {
+        ui.label(if page == OfflinePage::Search {
+            gettext(app.locale, "No results")
+        } else {
+            gettext(app.locale, "No downloaded tracks.")
+        });
+    }
+}
+
 /// Provider data enters the existing central page, hero, library cards and song
 /// rows. This function owns no panels, scroll areas or provider-specific chrome.
 pub fn provider(app: &mut App, ui: &mut egui::Ui) {
@@ -3897,7 +4047,6 @@ pub fn provider(app: &mut App, ui: &mut egui::Ui) {
     };
     let title = match &view {
         View::Libraries => "Home",
-        View::Downloads => "Downloads",
         View::Albums { name, .. } | View::Tracks { name, .. } | View::Catalog { name, .. } => name,
         _ => "Library",
     };
@@ -3920,29 +4069,6 @@ pub fn provider(app: &mut App, ui: &mut egui::Ui) {
                     view: view.clone(),
                     start: app.jellyfin.start,
                 }));
-            }
-        });
-    }
-    if view == View::Downloads && !app.jellyfin.downloaded_collections.is_empty() {
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .selectable_label(
-                    app.jellyfin.download_collection.is_none(),
-                    gettext(app.locale, "All tracks"),
-                )
-                .clicked()
-            {
-                app.actions
-                    .push(Action::Jellyfin(A::SelectDownloadedCollection(None)));
-            }
-            for collection in &app.jellyfin.downloaded_collections {
-                let selected = app.jellyfin.download_collection.as_ref() == Some(&collection.key);
-                if ui.selectable_label(selected, &collection.name).clicked() {
-                    app.actions
-                        .push(Action::Jellyfin(A::SelectDownloadedCollection(Some(
-                            collection.key.clone(),
-                        ))));
-                }
             }
         });
     }
@@ -4055,9 +4181,7 @@ pub fn provider(app: &mut App, ui: &mut egui::Ui) {
             start,
             total,
         }) => {
-            if view == View::Downloads && items.is_empty() {
-                ui.label(gettext(app.locale, "No downloaded tracks."));
-            } else if view.is_tracks() {
+            if view.is_tracks() {
                 let tracks = app.provider_detail_tracks(
                     &items,
                     start,

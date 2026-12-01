@@ -874,11 +874,11 @@ impl Worker {
                     },
                 );
                 if let Some(source) = &self.source {
+                    self.token = credentials(source.clone(), CredentialOp::Read)?;
                     self.client = Some(
                         Client::new(&source.server_url, &source.device_id, &job.proxy)
                             .map_err(|e| e.to_string())?,
                     );
-                    self.token = credentials(source.clone(), CredentialOp::Read)?;
                     if self.token.is_none() {
                         return Err(
                             "Saved sign-in is unavailable. Sign out, then connect again.".into(),
@@ -1310,7 +1310,7 @@ async fn run_catalog(task: &CatalogTask) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     let token = &task.token;
     let (rows, context_item) = match &task.view {
-        View::Settings | View::Downloads => return Ok(()),
+        View::Settings => return Ok(()),
         View::Search {
             library,
             term,

@@ -951,9 +951,13 @@ one at a time and are limited to 512 MiB per track and 10 GiB of audio per
 account. Completed copies stay until removed. Album removal clears all local
 formats of its downloaded tracks, including copies shared with offline
 playlists. **Remove all downloads** clears the selected account’s download
-directory after confirmation. The Downloads view reads local
-metadata and the saved track order for downloaded albums and playlists.
-Playback opens a completed local file before creating an HTTP range
-reader, preserving the Jellyfin queue identity. A missing or unreadable file
-can fall back to streaming. The stream range cache has its own budget and
-eviction policy.
+directory after confirmation.
+
+**Offline** in the source picker browses the active Jellyfin account’s local
+download index. Library, search, and collection views use saved metadata and
+playlist order. Artwork uses the existing disk cache. Tracks retain their
+Jellyfin account and item identity, including in the shared manual queue.
+Starting playback from Offline narrows its playback context to saved tracks
+and uses only local audio for that context. Ordinary Jellyfin playback opens
+a completed local file first and can fall back to streaming if the file is
+missing or unreadable. The stream range cache has a separate budget.

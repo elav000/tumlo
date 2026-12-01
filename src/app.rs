@@ -455,6 +455,7 @@ pub struct App {
     /// Which configured catalogs discovery queries. This composes provider
     /// adapters; it is not itself a playback provider.
     pub(crate) catalog_scope: crate::provider::CatalogScope,
+    pub(crate) offline_library: crate::provider::offline::OfflineLibrary,
     /// App-owned route within the composed catalog. Provider-native histories
     /// remain untouched while this switches between Home and Search.
     pub(crate) catalog_page: crate::provider::CatalogPage,
@@ -1411,6 +1412,7 @@ impl App {
                 options.restore_sign_in,
             ),
             catalog_scope,
+            offline_library: Default::default(),
             catalog_page: crate::provider::CatalogPage::Home,
             catalog_return: None,
             catalog_forward: None,
@@ -3526,6 +3528,8 @@ impl App {
     fn handle_events(&mut self) {
         let events = self.backend.poll();
         self.handle_backend_events(events);
+        self.jellyfin.offline_catalog =
+            self.catalog_scope() == crate::provider::CatalogScope::Offline;
         self.jellyfin.poll(&self.applied_proxy);
         if let Some(result) = self.jellyfin.download_result.take() {
             match result {
@@ -6539,7 +6543,13 @@ impl App {
         if self.catalog_scope == scope {
             return;
         }
+        let offline = scope == crate::provider::CatalogScope::Offline;
+        if offline || self.catalog_scope == crate::provider::CatalogScope::Offline {
+            self.search.typed_at = None;
+            self.jellyfin.search_typed_at = None;
+        }
         self.catalog_scope = scope;
+        self.jellyfin.offline_catalog = offline;
         if self.offline {
             return;
         }
@@ -11555,6 +11565,9 @@ impl App {
     }
 
     pub fn can_go_back(&self) -> bool {
+        if self.catalog_scope() == crate::provider::CatalogScope::Offline {
+            return self.offline_library.can_back();
+        }
         if self.can_return_to_composed_catalog() {
             return true;
         }
@@ -11565,6 +11578,9 @@ impl App {
     }
 
     pub fn can_go_forward(&self) -> bool {
+        if self.catalog_scope() == crate::provider::CatalogScope::Offline {
+            return self.offline_library.can_forward();
+        }
         if self.can_reenter_catalog_destination() {
             return true;
         }
@@ -12612,6 +12628,19 @@ impl App {
     fn toggle_play(&mut self) {
         if self.jellyfin_player.controls_output() {
             self.jellyfin_player.toggle();
+            return;
+        }
+        if self.catalog_scope() == crate::provider::CatalogScope::Offline
+            && !self.local.is_active()
+            && self.now_playing_live().is_none()
+        {
+            if self.jellyfin_player.local_context()
+                && self.jellyfin_player.snapshot().item.is_some()
+            {
+                self.apply_jellyfin_action(crate::jellyfin::browser::BrowserAction::Resume);
+            } else {
+                self.toast(gettext(self.locale, "Pick something to play"));
+            }
             return;
         }
         if self.jellyfin_selected()
@@ -14246,6 +14275,7 @@ impl App {
                 }
             }
             Action::ProviderLibrary(action) => self.apply_provider_library(action),
+            Action::Offline(action) => self.apply_offline_action(action),
             Action::Jellyfin(action) => self.apply_jellyfin_action(action),
             Action::ToggleShuffle if self.jellyfin_player.controls_output() => {
                 let snapshot = self.jellyfin_player.snapshot();
@@ -23034,6 +23064,7 @@ mod tests {
             context: "missing-album".into(),
             query: None,
             rows: vec![missing],
+            local_only: false,
         });
         app.provider_continuation_suspended = true;
 

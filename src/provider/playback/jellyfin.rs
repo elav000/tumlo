@@ -31,6 +31,7 @@ pub(super) fn capture_continuation(app: &App) -> Option<ProviderContinuation> {
                 context,
                 app.jellyfin_player.context_query(),
                 rows,
+                app.jellyfin_player.local_context(),
             )
         })
 }
@@ -109,12 +110,12 @@ pub(super) fn execute(app: &mut App, source: &str, account: &str, item: Item) {
 
 pub(super) fn execute_continuation(
     app: &mut App,
-    source: &str,
-    account: &str,
+    (source, account): (&str, &str),
     context: String,
     query: Option<crate::jellyfin::catalog::Query>,
     rows: Vec<Item>,
     index: usize,
+    local_only: bool,
 ) {
     let Some(item) = rows.get(index).cloned() else {
         return;
@@ -125,5 +126,5 @@ pub(super) fn execute_continuation(
     let tracks = rows.into_iter().skip(index).collect();
     configure_playback(app);
     app.jellyfin_player
-        .play_continuation(source, context, item, tracks, query);
+        .play_continuation(source, context, item, tracks, query, local_only);
 }

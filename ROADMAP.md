@@ -245,18 +245,20 @@ Spotify and Jellyfin metadata, artwork or credentials interchangeable.
 ## Jellyfin offline downloads
 
 - Tracks, albums and playlists have explicit **Original** and
-  **MP3 (up to 320 kbps)** download actions. The Jellyfin **Downloads** view
-  reads saved track metadata and album or playlist order, including offline.
-  Each completed track gains an offline indicator immediately. The page that
-  started the transfer shows the track count and a stop control. Selecting the
-  same download again reuses completed copies of the requested format.
-- Remove a download from a track or album menu. **Remove all downloads** in
-  Downloads asks for confirmation and clears the current account’s local
-  copies. Downloads and the streaming cache have separate storage.
-- Replace the dedicated Downloads page with a **Downloaded only** mode in the
-  existing Jellyfin Library. Reuse the normal browsing and track views, backed
-  by saved track and collection metadata while offline. The current album
-  filters in Downloads can stay until that change.
+  **MP3 (up to 320 kbps)** download actions. Each completed track gains an
+  offline indicator immediately. The page that started the transfer shows the
+  track count and a stop control. Retrying reuses completed copies of the
+  requested format.
+- **Offline** sits alongside Jellyfin and Spotify in the source picker and
+  replaces the standalone Downloads page. It reuses the Library and track
+  views and browses downloaded albums, artists, playlists and songs from
+  local metadata for the active Jellyfin account. Each item keeps its
+  original provider, server and account identity for playback and queue
+  actions. Future providers such as Plex can contribute downloads through the
+  same presentation and playback contracts.
+- Remove a download from a track or album menu. **Remove all downloads** on
+  Offline’s Home page asks for confirmation and clears the active account’s
+  local copies. Downloads and the streaming cache have separate storage.
 - [Finamp's download URL builder](https://github.com/finamp-app/finamp/blob/efea1fa3a40859754f9945a05a96ef51dc1a6e1f/lib/services/jellyfin_api_helper.dart#L1305-L1344)
   uses Jellyfin's original-file endpoint and Universal Audio for transcoded
   downloads. For Tumlo, use Jellyfin's
