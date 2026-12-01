@@ -2,6 +2,8 @@
 //! Browsing selection remains independent of playback ownership and catalogs.
 use serde::{Deserialize, Serialize};
 
+pub mod offline;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Provider {
     Spotify,
@@ -17,6 +19,7 @@ pub enum CatalogScope {
     #[default]
     Separate,
     All,
+    Offline,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -92,6 +95,7 @@ pub enum CentralPage {
     Search(Provider),
     CombinedHome,
     CombinedSearch,
+    Offline,
     Settings,
     Collection,
 }
@@ -449,6 +453,20 @@ impl crate::app::App {
         use crate::jellyfin::browser::View;
         use crate::model::Page;
 
+        if self.catalog_scope() == CatalogScope::Offline {
+            let page = self.offline_library.page();
+            return CentralPagePresentation {
+                route: if *page == offline::OfflinePage::Settings {
+                    CentralPage::Settings
+                } else {
+                    CentralPage::Offline
+                },
+                key: format!("offline:{page:?}"),
+                overview: !matches!(page, offline::OfflinePage::Collection { .. }),
+                tint_artwork: None,
+            };
+        }
+
         if self.shows_combined_catalog() {
             let (route, key) = match self.catalog_page {
                 CatalogPage::Home => (CentralPage::CombinedHome, "combined:home"),
@@ -504,6 +522,14 @@ impl crate::app::App {
     }
 
     pub fn global_search_presentation(&self) -> GlobalSearchPresentation {
+        if self.catalog_scope() == CatalogScope::Offline {
+            return GlobalSearchPresentation {
+                provider: self.selected_provider(),
+                scope: CatalogScope::Offline,
+                query: self.offline_library.query.clone(),
+                page_active: *self.offline_library.page() == offline::OfflinePage::Search,
+            };
+        }
         if self.catalog_scope() == CatalogScope::All {
             return GlobalSearchPresentation {
                 provider: self.selected_provider(),
@@ -533,6 +559,10 @@ impl crate::app::App {
     }
 
     pub fn set_global_search_query(&mut self, query: String) {
+        if self.catalog_scope() == CatalogScope::Offline {
+            self.offline_library.query = query;
+            return;
+        }
         if self.catalog_scope() == CatalogScope::All {
             self.search.query = query.clone();
             self.jellyfin.search_input = query;
@@ -545,6 +575,10 @@ impl crate::app::App {
     }
 
     pub fn mark_global_search_typed(&mut self) {
+        if self.catalog_scope() == CatalogScope::Offline {
+            self.apply_offline_navigation(&crate::model::Action::Open(crate::model::Page::Search));
+            return;
+        }
         let now = std::time::Instant::now();
         if self.catalog_scope() == CatalogScope::All {
             self.search.typed_at = Some(now);
@@ -634,9 +668,22 @@ impl crate::app::App {
     pub(crate) fn select_provider(&mut self, provider: Provider) {
         self.catalog_return = None;
         self.catalog_forward = None;
+        let leaving_offline = self.catalog_scope() == CatalogScope::Offline;
         self.set_catalog_scope(CatalogScope::Separate);
         self.jellyfin
             .select(provider, &self.applied_jellyfin_proxy());
+        if leaving_offline
+            && provider == Provider::Jellyfin
+            && self.jellyfin.source.is_some()
+            && self.jellyfin.rows.is_none()
+        {
+            self.jellyfin.browse(
+                self.jellyfin.view.clone(),
+                0,
+                &self.applied_jellyfin_proxy(),
+            );
+            self.jellyfin.load_playlists(&self.applied_jellyfin_proxy());
+        }
         self.activate_selected_provider();
     }
 
@@ -757,6 +804,9 @@ impl crate::app::App {
             jellyfin::browser::{BrowserAction, View},
             model::Action,
         };
+        if self.catalog_scope() == CatalogScope::Offline {
+            return Some(self.offline_library_data());
+        }
         if self.catalog_scope() == CatalogScope::All {
             return Some(self.combined_library());
         }
@@ -1526,6 +1576,9 @@ impl crate::app::App {
             jellyfin::{browser::View, catalog::Kind},
             model::{Action, Page, SearchFilter},
         };
+        if self.catalog_scope() == CatalogScope::Offline && self.apply_offline_navigation(action) {
+            return true;
+        }
         if let Action::OpenCatalogResult(destination) = action {
             self.enter_catalog_destination(destination.clone());
             return true;
@@ -1854,6 +1907,9 @@ impl crate::app::App {
         ctx: &egui::Context,
         debounce: std::time::Duration,
     ) {
+        if self.catalog_scope() == CatalogScope::Offline {
+            return;
+        }
         if self.catalog_scope() == CatalogScope::All {
             let Some(typed) = self.search.typed_at else {
                 return;
@@ -1910,6 +1966,10 @@ impl crate::app::App {
     }
 
     pub(crate) fn apply_provider_library(&mut self, action: LibraryAction) {
+        if self.catalog_scope() == CatalogScope::Offline {
+            self.apply_offline_library(action);
+            return;
+        }
         if self.catalog_scope() == CatalogScope::All {
             match action {
                 LibraryAction::Shelf(shelf) => {
@@ -2061,6 +2121,8 @@ pub enum ProviderContinuation {
         context: String,
         query: Option<crate::jellyfin::catalog::Query>,
         rows: Vec<crate::jellyfin::Item>,
+        #[serde(default)]
+        local_only: bool,
     },
 }
 
@@ -2082,6 +2144,7 @@ impl ProviderContinuation {
         context: String,
         query: Option<crate::jellyfin::catalog::Query>,
         rows: Vec<crate::jellyfin::Item>,
+        local_only: bool,
     ) -> Self {
         Self::Jellyfin {
             source: source.id.clone(),
@@ -2089,6 +2152,7 @@ impl ProviderContinuation {
             context,
             query,
             rows,
+            local_only,
         }
     }
 

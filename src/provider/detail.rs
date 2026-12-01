@@ -349,9 +349,7 @@ impl App {
             }) = &self.jellyfin.rows
         {
             let action = items.first().map(|first| {
-                if *view == View::Downloads {
-                    Action::Jellyfin(A::PlayDownloaded(0))
-                } else if matches!(view, View::Tracks { .. }) {
+                if matches!(view, View::Tracks { .. }) {
                     Action::Jellyfin(A::Play(first.id.clone()))
                 } else {
                     Action::Jellyfin(A::PlayItem {
@@ -674,15 +672,6 @@ impl App {
                 });
             }
         }
-        if *view == View::Downloads
-            && !self.jellyfin.downloaded_items.is_empty()
-            && !self.jellyfin.download_pending
-        {
-            controls.buttons.push(DetailButton {
-                label: gettext(self.locale, "Remove all downloads…").into_owned(),
-                action: Action::ShowDialog(Dialog::ConfirmRemoveJellyfinDownloads(source.clone())),
-            });
-        }
         controls.menu.push(DetailMenuItem {
             label: crate::i18n::gettext(self.locale, "Refresh").into_owned(),
             icon: crate::theme::Icon::Refresh,
@@ -926,25 +915,30 @@ impl App {
         let Some(source) = self.jellyfin.source.clone() else {
             return Vec::new();
         };
+        let offline = self.catalog_scope() == super::CatalogScope::Offline;
         let state = self.jellyfin_player.snapshot();
-        let playlists = Arc::new(
-            self.jellyfin
-                .playlists
-                .iter()
-                .map(|playlist| {
-                    (
-                        ItemReference::Jellyfin {
-                            source: source.id.clone(),
-                            account: source.user_id.clone(),
-                            item: playlist.id.clone(),
-                        },
-                        playlist.name.clone().unwrap_or_else(|| "Untitled".into()),
-                    )
-                })
-                .collect::<Vec<_>>(),
-        );
+        let playlists = if offline {
+            Arc::default()
+        } else {
+            Arc::new(
+                self.jellyfin
+                    .playlists
+                    .iter()
+                    .map(|playlist| {
+                        (
+                            ItemReference::Jellyfin {
+                                source: source.id.clone(),
+                                account: source.user_id.clone(),
+                                item: playlist.id.clone(),
+                            },
+                            playlist.name.clone().unwrap_or_else(|| "Untitled".into()),
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        };
 
-        let filter = self.jellyfin.filter.clone();
+        let filter = if offline { "" } else { &self.jellyfin.filter };
         let mut rows = Vec::new();
         let downloaded_ids: std::collections::HashSet<&str> = self
             .jellyfin
@@ -955,7 +949,7 @@ impl App {
         for (index, item) in items
             .iter()
             .enumerate()
-            .filter(|(_, item)| catalog_matches(item, &filter))
+            .filter(|(_, item)| catalog_matches(item, filter))
         {
             let title = item.name.clone().unwrap_or_else(|| "Untitled".into());
             let current = self.jellyfin_player.controls_output()
@@ -964,8 +958,17 @@ impl App {
                     current.id == item.id
                         && current.details.playlist_item_id == item.details.playlist_item_id
                 });
-            let play = if self.jellyfin.view == crate::jellyfin::browser::View::Downloads {
-                Action::Jellyfin(A::PlayDownloaded(index))
+            let reference = ItemReference::Jellyfin {
+                source: source.id.clone(),
+                account: source.user_id.clone(),
+                item: item.id.clone(),
+            };
+            let play = if offline {
+                Action::Offline(super::offline::OfflineAction::Play {
+                    page: self.offline_library.page().clone(),
+                    track: reference.clone(),
+                    index,
+                })
             } else if matches!(
                 self.jellyfin.view,
                 crate::jellyfin::browser::View::Tracks { .. }
@@ -997,7 +1000,7 @@ impl App {
             use crate::jellyfin::downloads::{Format, Operation, Selection};
             let downloaded = downloaded_ids.contains(item.id.as_str());
             let mut menu = Vec::new();
-            if self.jellyfin.view != crate::jellyfin::browser::View::Downloads {
+            if !offline {
                 menu.extend(
                     [
                         ("Download original", Format::Original),
@@ -1071,16 +1074,19 @@ impl App {
             }
             rows.push(ProviderDetailTrack {
                 track: TrackPresentation {
-                    reference: ItemReference::Jellyfin {
-                        source: source.id.clone(),
-                        account: source.user_id.clone(),
-                        item: item.id.clone(),
-                    },
+                    reference,
                     title: title.clone(),
                     artists: item.artists.clone(),
                     album: item.album.clone().unwrap_or_default(),
-                    artwork: crate::jellyfin::artwork::Reference::for_item(&source, item)
-                        .map(|art| art.uri()),
+                    artwork: crate::jellyfin::artwork::Reference::for_item(&source, item).map(
+                        |art| {
+                            if offline {
+                                format!("cached:{}", art.uri())
+                            } else {
+                                art.uri()
+                            }
+                        },
+                    ),
                     duration_ms: item.duration_ms().unwrap_or_default(),
                     number: item.index_number,
                     disc_number: item.parent_index_number,
@@ -1091,7 +1097,14 @@ impl App {
                     artist_navigation,
                     stamp: super::ProviderStamp::jellyfin(&source),
                     play,
-                    enqueue: Some(Action::Jellyfin(A::Queue(item.id.clone()))),
+                    enqueue: Some(Action::Jellyfin(if offline {
+                        A::EnqueueItem {
+                            source: source.clone(),
+                            item: Box::new(item.clone()),
+                        }
+                    } else {
+                        A::Queue(item.id.clone())
+                    })),
                     queue_label: format!("Add {title} to Jellyfin queue"),
                     can_enqueue: (state.item.is_some()
                         && state.source_id.as_deref() == Some(&source.id))
@@ -1110,18 +1123,22 @@ impl App {
                     downloaded,
                     menu,
                     playlists: playlists.clone(),
-                    playlist_loading: self.jellyfin.playlists_loading,
-                    playlist_error: self.jellyfin.playlists_error.clone(),
+                    playlist_loading: !offline && self.jellyfin.playlists_loading,
+                    playlist_error: (!offline)
+                        .then(|| self.jellyfin.playlists_error.clone())
+                        .flatten(),
                     playlist_item: ItemReference::Jellyfin {
                         source: source.id.clone(),
                         account: source.user_id.clone(),
                         item: item.id.clone(),
                     },
-                    create_playlist: Some(Action::ShowDialog(Dialog::CreatePlaylist {
-                        name: String::new(),
-                        public: false,
-                        add_uris: vec![item.id.clone()],
-                    })),
+                    create_playlist: (!offline).then(|| {
+                        Action::ShowDialog(Dialog::CreatePlaylist {
+                            name: String::new(),
+                            public: false,
+                            add_uris: vec![item.id.clone()],
+                        })
+                    }),
                 },
             });
         }

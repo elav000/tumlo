@@ -56,6 +56,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         app.actions.push(Action::InstallSkin(path));
     }
     let combined = app.shows_combined_catalog();
+    let offline = app.catalog_scope() == crate::provider::CatalogScope::Offline;
     if app.jellyfin.enabled {
         fastframe_titlebar::drag(
             ui,
@@ -64,19 +65,22 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 vec2(ui.max_rect().width(), provider_titlebar_inset(ctx)),
             ),
         );
-        if app.jellyfin.provider == crate::jellyfin::browser::Provider::Jellyfin {
-            if app.jellyfin_player.snapshot().item.is_some()
+        if offline || app.jellyfin.provider == crate::jellyfin::browser::Provider::Jellyfin {
+            if offline
+                || app.jellyfin_player.snapshot().item.is_some()
                 || (app.is_connected() && app.user.is_some())
             {
                 player_bar::show(app, ui);
             }
-            if app.settings.sidebar_visible && (combined || app.jellyfin.source.is_some()) {
+            if app.settings.sidebar_visible
+                && (offline || combined || app.jellyfin.source.is_some())
+            {
                 sidebar::show(app, ui);
             }
             if app.show_queue_panel {
                 queue::side_panel(app, ui);
             }
-            if combined || app.jellyfin.source.is_some() {
+            if offline || combined || app.jellyfin.source.is_some() {
                 central(app, ui);
             } else {
                 jellyfin::show(app, ui);
@@ -475,6 +479,7 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                             }
                             CentralPage::Settings => settings::show(app, ui),
                             CentralPage::Collection => collection::provider(app, ui),
+                            CentralPage::Offline => collection::offline_library(app, ui),
                             CentralPage::Spotify(Page::Home) => home::show(app, ui),
                             CentralPage::Spotify(Page::TopSongs) => collection::top_songs(app, ui),
                             CentralPage::Spotify(Page::NewReleases) => new_releases::page(app, ui),

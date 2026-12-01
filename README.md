@@ -13,9 +13,9 @@ See the [roadmap](ROADMAP.md) for the current status.
 
 In Jellyfin, use a track, album, or playlist menu to download original audio or
 ask the server for MP3 at up to 320 kbps. Click the stop square inside the
-progress ring to cancel a transfer. Open **Downloads** in the Jellyfin
-sidebar to browse saved albums and playlists, or play and remove saved tracks
-with the server offline. Use **Remove download** in an album’s menu to clear
-its local copies together. **Remove all downloads** in the Downloads view
-clears saved audio for the selected Jellyfin account.
-Jellyfin playback uses a completed local copy when available.
+progress ring to cancel a transfer. Choose **Offline** from the source picker
+to browse or search saved Jellyfin albums, playlists, artists, and songs in
+Library and play them without a connection. Use **Remove download** in an
+album’s menu to clear its local copies together. **Remove all downloads** on
+Offline’s Home page clears saved audio for the active Jellyfin account.
+Ordinary Jellyfin playback also uses a completed local copy when available.
