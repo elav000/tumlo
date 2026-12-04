@@ -160,6 +160,13 @@ builds, and `CODESIGN_IDENTITY` still selects Developer ID signing for
 distribution. Switching from an ad-hoc signature may require approving access
 to old entries once.
 
+## macOS test builds
+
+In the fork's **Actions** tab, choose **macOS test build** and run it on
+`main`. Download `Tumlo-macOS-arm64-<commit>.zip` from the run's artifacts.
+The ZIP contains the Apple Silicon `Tumlo.app` release build and its license.
+The app uses ad-hoc signing for testing. GitHub keeps the ZIP for 14 days.
+
 ## Automatic macOS notarization
 
 The macOS release job builds the app first, then selects
