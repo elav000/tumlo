@@ -1,0 +1,49 @@
+name: macOS test build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      CMAKE_GENERATOR: Ninja
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Apple Silicon app
+        run: cargo build --locked --release
+      - name: Package and verify the test ZIP
+        id: package
+        shell: bash
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+          staging="$RUNNER_TEMP/tumlo-package"
+          archive="$RUNNER_TEMP/Tumlo-macOS-arm64-${GITHUB_SHA:0:8}.zip"
+          bash packaging/macos/bundle.sh target/release/spotifast "$staging/Tumlo.app" "$version"
+          cp LICENSE "$staging/"
+          ditto -c -k "$staging" "$archive"
+
+          unpacked="$RUNNER_TEMP/tumlo-unpacked"
+          ditto -x -k "$archive" "$unpacked"
+          app="$unpacked/Tumlo.app"
+          executable="$app/Contents/MacOS/Tumlo"
+          codesign --verify --strict "$app"
+          test "$(lipo -archs "$executable")" = arm64
+          cmp LICENSE "$unpacked/LICENSE"
+          test "$("$executable" --version)" = "spotifast $version"
+          printf 'path=%s\n' "$archive" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ steps.package.outputs.path }}
+          archive: false
+          retention-days: 14
+          if-no-files-found: error
