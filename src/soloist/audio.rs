@@ -567,6 +567,7 @@ mod tests {
                 crate::settings::ProxyConfig::Off,
                 crate::vis::AudioTap::new(),
                 crate::eq::shared(),
+                Arc::default(),
             )
         };
         let bridge = Bridge {
@@ -3091,6 +3092,7 @@ mod pipewire {
                     crate::settings::ProxyConfig::Off,
                     crate::vis::AudioTap::new(),
                     crate::eq::shared(),
+                    Arc::default(),
                 );
                 // As in the app, the output finds its own way to the default
                 // sink, which here is the only one there is.
@@ -3542,6 +3544,7 @@ mod pipewire {
                 crate::settings::ProxyConfig::Off,
                 tap.clone(),
                 eq,
+                Arc::default(),
             );
             // This inactive bridge also exercises ordinary default-output
             // selection, without sending a tone to the desktop's speakers.

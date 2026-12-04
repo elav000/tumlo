@@ -751,9 +751,9 @@ impl Inner {
     fn stage_cache(&self, url: &str, payload: &[u8]) -> Option<PathBuf> {
         static WRITES: AtomicU64 = AtomicU64::new(0);
         let write = WRITES.fetch_add(1, Ordering::Relaxed);
-        let temporary = self
-            .cache_path(url)
-            .with_extension(format!("{}-{write}.part", std::process::id()));
+        let cache = self.cache_path(url);
+        std::fs::create_dir_all(cache.parent()?).ok()?;
+        let temporary = cache.with_extension(format!("{}-{write}.part", std::process::id()));
         if std::fs::write(&temporary, payload).is_ok() {
             Some(temporary)
         } else {

@@ -4082,7 +4082,8 @@ impl App {
                 if !ready {
                     // Remembered before the target goes: the player may stop
                     // mid-song, and its song should carry on when it is back.
-                    self.soloist_resume |= self.soloist_device_id.is_some()
+                    self.soloist_resume |= !self.jellyfin_player.controls_output()
+                        && self.soloist_device_id.is_some()
                         && self.targets_own_soloist()
                         && self.now_playing().is_some_and(|now| now.playing);
                     self.soloist_audio = false;
@@ -4212,7 +4213,7 @@ impl App {
         if self.settings.soloist_enabled {
             // New preferences are no request to play here: Soloist takes
             // playback back only if it had it, never from another device.
-            let selected = self.targets_own_soloist();
+            let selected = !self.jellyfin_player.controls_output() && self.targets_own_soloist();
             self.on_soloist(crate::soloist::Update::Status(
                 crate::soloist::Status::Starting,
             ));
@@ -4291,7 +4292,9 @@ impl App {
                     && remote.state.device.as_ref().and_then(|d| d.id.as_deref())
                         != Some(id.as_str())
             });
-            let resume = std::mem::take(&mut self.soloist_resume) && !elsewhere;
+            let resume = std::mem::take(&mut self.soloist_resume)
+                && !elsewhere
+                && !self.jellyfin_player.controls_output();
             if self.provider_queue_ready(&crate::provider::ProviderStamp::Spotify) {
                 self.soloist_select = false;
             } else if self.queued_play.is_some() {
@@ -15495,7 +15498,7 @@ impl App {
                 self.apply(Action::EnablePlayback, ctx);
             }
             Action::SetSoloist(enabled) => {
-                if enabled && self.settings.soloist_enabled && !self.soloist_waiting() {
+                if enabled && self.settings.soloist_enabled && !self.soloist_pending() {
                     return;
                 }
                 self.clear_soloist_target();
@@ -29059,6 +29062,45 @@ mod tests {
             }
             app.backend.shutdown();
         }
+    }
+
+    #[test]
+    fn a_soloist_preference_restart_keeps_jellyfin_playing() {
+        use crate::{
+            jellyfin::browser::BrowserAction,
+            provider::CatalogScope,
+            soloist::{Status, Update},
+        };
+
+        let (ctx, mut app) = listening_on_soloist("soloist-prefs-jellyfin");
+        app.jellyfin.demo("jellyfin-tracks");
+        app.set_catalog_scope(CatalogScope::All);
+        app.apply_jellyfin_action(BrowserAction::Play("track0".into()));
+        app.jellyfin_player.demo_ready(0, true);
+        assert!(app.jellyfin_player.controls_output());
+        assert!(
+            app.targets_own_soloist(),
+            "Spotify retains its selected device"
+        );
+        app.backend.take_transfer_requests();
+        app.soloist_retries = 1;
+        app.settings.soloist_quality = Some(5);
+        app.soloist_prefs_changed = Some(Instant::now() - SOLOIST_PREFS_SETTLE);
+
+        app.apply_soloist_prefs_when_due(&ctx);
+
+        assert!(matches!(app.soloist_status, Status::Starting));
+        assert_eq!(app.soloist_retries, 0, "the configured player restarts");
+        app.on_soloist(Update::Status(Status::Ready {
+            name: "owned".into(),
+            version: "test".into(),
+            expires: u64::MAX,
+        }));
+        app.bind_soloist_device();
+        assert_eq!(app.soloist_device_id.as_deref(), Some("own"));
+        assert!(app.jellyfin_player.controls_output());
+        assert!(app.backend.take_transfer_requests().is_empty());
+        app.backend.shutdown();
     }
 
     /// The formats a stopped Soloist reported must not label the next one's
