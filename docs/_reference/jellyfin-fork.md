@@ -13,6 +13,12 @@ may already be completed.
 This fork is adding Jellyfin alongside Spotify. Upstream Spotifast remains a
 Spotify client; its releases do not include this experimental work.
 
+## Provider architecture
+
+![Tumlo’s catalog scopes, provider adapters, and playback and queue ownership](/assets/images/provider-architecture.svg)
+
+[Editable Excalidraw source](/assets/images/provider-architecture.excalidraw)
+
 ## Current implementation
 
 The sign-in screen lets you choose Spotify or Jellyfin. For Jellyfin, choose a
