@@ -7,6 +7,9 @@ Accepted work and completed live validation are recorded in the
 
 ## Product and architecture decisions
 
+The [provider architecture diagram](docs/assets/images/provider-architecture.svg)
+shows how catalog selection, playback, and queue ownership fit together.
+
 - Feed existing Tumlo views and infrastructure through provider data and
   capabilities. Do not create parallel Jellyfin panels when an adapter will do.
 - Keep shared page hierarchy, control placement and interaction patterns aligned
