@@ -15,9 +15,9 @@ Spotify client; its releases do not include this experimental work.
 
 ## Provider architecture
 
-![Tumlo’s catalog scopes, provider adapters, and playback and queue ownership](/assets/images/provider-architecture.svg)
+![Tumlo’s catalog scopes, provider adapters, and playback and queue ownership](../assets/images/provider-architecture.svg)
 
-[Editable Excalidraw source](/assets/images/provider-architecture.excalidraw)
+[Editable Excalidraw source](../assets/images/provider-architecture.excalidraw)
 
 ## Current implementation
 
