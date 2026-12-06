@@ -1227,64 +1227,111 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
     {
         app.actions.push(Action::ToggleLyricsPanel);
     }
+    // The Listening activity button is the first to go in a narrow window,
+    // so it never crowds the transport.
+    let left = ui.min_rect().left() - ui.spacing().item_spacing.x - (18.0 + theme::ICON_BUTTON_PAD);
+    if left - transport_right >= TRANSPORT_GAP
+        && theme::icon_button(
+            ui,
+            Icon::Users,
+            18.0,
+            if app.show_friends_panel {
+                palette.accent
+            } else {
+                palette.secondary
+            },
+            palette.text,
+            &gettext(app.locale, "Listening activity"),
+        )
+        .clicked()
+    {
+        app.actions.push(Action::ToggleFriendsPanel);
+    }
+    stream_badge(app, ui, now, transport_right);
+}
+
+fn stream_badge(app: &App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_right: f32) {
+    let Some(stream) = now.and_then(|now| app.playback_stream(now)) else {
+        return;
+    };
+    let palette = app.palette;
+    let colour = if stream.lossless {
+        palette.accent
+    } else {
+        palette.secondary
+    };
+    let font = theme::semibold(12.0);
+    let galley = ui.painter().layout_no_wrap(stream.label(), font, colour);
+    let padding = vec2(6.0, 2.0);
+    let size = galley.size() + padding * 2.0;
+    let left = ui.min_rect().left() - ui.spacing().item_spacing.x - size.x;
+    if left - transport_right < TRANSPORT_GAP {
+        return;
+    }
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    let painter = ui.painter();
+    painter.rect_stroke(
+        rect,
+        4.0,
+        egui::Stroke::new(1.0, colour),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(rect.min + padding, galley, colour);
+    response.on_hover_text(stream_detail(app.locale, &stream));
 }
 
 fn stream_detail(
     locale: crate::i18n::Locale,
-    stream: &crate::soloist::quality::Stream,
-    normalize: bool,
+    stream: &crate::provider::stream::StreamInfo,
 ) -> String {
     let mut lines = vec![format!(
         "{}: {}",
         gettext(locale, "Format"),
-        if stream.lossless() {
-            format!("{} ({})", stream.codec_name(), gettext(locale, "lossless"))
+        if stream.lossless {
+            format!("{} ({})", stream.codec.clone(), gettext(locale, "lossless"))
         } else {
-            stream.codec_name()
+            stream.codec.clone()
         }
     )];
-    if let Some(bits) = stream.bit_depth() {
+    if let Some(bits) = stream.bit_depth {
         lines.push(format!("{}: {bits}-bit", gettext(locale, "Bit depth")));
     }
-    lines.push(format!(
-        "{}: {} kHz",
-        gettext(locale, "Sample rate"),
-        stream.khz()
-    ));
-    if stream.average_bitrate > 0 {
+    if let Some(rate) = stream.sample_rate_hz {
         lines.push(format!(
-            "{}: {} kbps",
-            gettext(locale, "Bitrate"),
-            stream.kbps()
+            "{}: {} kHz",
+            gettext(locale, "Sample rate"),
+            crate::provider::stream::khz(rate)
         ));
     }
-    if stream.bitrate > 0 {
+    if let Some(rate) = stream.bitrate_kbps {
+        let value = if stream.estimated_bitrate {
+            format!("~{rate}")
+        } else {
+            rate.to_string()
+        };
+        lines.push(format!("{}: {value} kbps", gettext(locale, "Bitrate")));
+    }
+    if let Some(tier) = stream.quality_tier_kbps {
+        lines.push(format!("{}: {tier} kbps", gettext(locale, "Quality tier")));
+    }
+    if let Some(format) = &stream.decoded_as {
+        lines.push(format!("{}: {format}", gettext(locale, "Decoded as")));
+    }
+    if let Some(output) = &stream.output {
+        lines.push(format!("{}: {output}", gettext(locale, "Output")));
+    }
+    if let Some(normalize) = &stream.normalization {
+        let normalization = match normalize.gain_db {
+            _ if !normalize.enabled => gettext(locale, "Off").into_owned(),
+            Some(gain) => format!("{} ({gain:+.1} dB)", normalize.mode),
+            None if normalize.mode.is_empty() => gettext(locale, "On").into_owned(),
+            None => normalize.mode.clone(),
+        };
         lines.push(format!(
-            "{}: {} kbps",
-            gettext(locale, "Quality tier"),
-            stream.bitrate / 1000
+            "{}: {normalization}",
+            gettext(locale, "Normalization")
         ));
     }
-    if !stream.sample_format.is_empty() {
-        lines.push(format!(
-            "{}: {}",
-            gettext(locale, "Decoded as"),
-            stream.sample_format
-        ));
-    }
-    if !stream.output.is_empty() {
-        lines.push(format!("{}: {}", gettext(locale, "Output"), stream.output));
-    }
-    let normalization = match stream.gain_db {
-        _ if !normalize => gettext(locale, "Off").into_owned(),
-        Some(gain) => format!("{} ({gain:+.1} dB)", stream.normalization),
-        None if stream.normalization.is_empty() => gettext(locale, "On").into_owned(),
-        None => stream.normalization.clone(),
-    };
-    lines.push(format!(
-        "{}: {normalization}",
-        gettext(locale, "Normalization")
-    ));
     lines.join("\n")
 }
 
@@ -1292,6 +1339,25 @@ fn stream_detail(
 mod player_bar_tint_tests {
     use super::*;
     use crate::theme::Palette;
+
+    #[test]
+    fn stream_tooltip_omits_unknown_and_provider_specific_facts() {
+        let mut stream = crate::provider::stream::StreamInfo {
+            codec: "MP3".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            stream_detail(crate::i18n::Locale::English, &stream),
+            "Format: MP3"
+        );
+        stream.bitrate_kbps = Some(145);
+        stream.estimated_bitrate = true;
+        let detail = stream_detail(crate::i18n::Locale::English, &stream);
+        assert!(detail.contains("Bitrate: ~145 kbps"));
+        assert!(!detail.contains("Quality tier"));
+        assert!(!detail.contains("Normalization"));
+        assert!(!detail.contains("Bit depth"));
+    }
 
     /// Run one frame at `time` and report the bar's actual fill.
     fn frame(ctx: &egui::Context, time: f64, panel: Color32, tint: Option<Color32>) -> Color32 {
