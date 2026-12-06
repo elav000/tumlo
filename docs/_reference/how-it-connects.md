@@ -300,43 +300,12 @@ song whose audio does not arrive is skipped as before.
 - Spotifast has no telemetry, analytics, or hosted service. When the lyrics
   panel is open and neither Spotify nor a local file has lyrics, it sends
   the track's artist, title, album, and length to
-  [lrclib.net](https://lrclib.net). It also checks
-  api.github.com once a day for updates. You can turn off automatic checks in
-  Settings, or request one there at any time. On macOS, **Check for Updates**
-  is also in the application menu. On a connection the system reports as
-  metered (Windows), the daily check, automatic downloads, and the large cover
-  the media controls show wait for one that is not; a check by hand still
-  runs. On macOS, the daily check and automatic downloads also wait while the
-  system reports no internet connection.
-
-  On Windows, macOS, and Linux, downloading an update fetches release metadata and
-  `checksums.txt` and `checksums.txt.sig` from the project's GitHub release. It
-  verifies the manifest's Ed25519 signature against its embedded publisher key
-  before downloading the matching binary archive, Windows installer, or universal
-  macOS DMG. Spotifast then checks the published SHA-256 digest and the portable
-  executable's reported version before offering a restart.
-  Update checks, downloads and the restart handoff reuse their HTTP client and
-  connections. Applying proxy settings replaces that client, even when the
-  policy is unchanged, so System resolves the current proxy again;
-  an invalid replacement blocks requests instead of using the previous route.
-  Automatic downloads are optional; installation always waits for your click.
-  Checks and downloads do not open the update popup. The green update pill opens
-  it on request; closing the popup does not cancel a download.
-  No Spotify credential is sent. Missing or invalid publisher signatures are
-  rejected; the updater does not fall back to trusting unsigned checksums.
-
-  Updates stage their files in a private `.spotifast-update-*` directory beside
-  the application so replacement stays on the same filesystem. The directory
-  retains the previous executable or Mac app bundle and `result.txt` for recovery and diagnosis.
-  Helper startup errors are retained in `helper.log`. On macOS the helper runs
-  from a copy of the whole signed bundle in that directory, so replacing or
-  restoring the installed app never moves the helper's own code.
-  Settings, caches and credential stores are not replaced. Package-manager
-  installs keep their package-manager update path. Mac updates verify the bundle
-  identifier, version and code signature before replacing the whole app bundle.
-  A Developer ID installation also requires the same signing team and a passing
-  macOS security assessment. Apps running from a disk image or an App Translocation
-  directory must be moved to a writable installation directory first.
+  [lrclib.net](https://lrclib.net). This Tumlo fork does not publish binary
+  releases, so automatic and manual update checks, downloads, and installation
+  of previously staged updates are disabled. Saved update preferences remain
+  readable but have no effect. Updating means building and installing from source;
+  on macOS, quit Tumlo and run `packaging/macos/install-local.sh`.
+  About links to this fork's source and written version notes on GitHub.
 
 ## Collection loading and artwork
 

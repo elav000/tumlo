@@ -5571,7 +5571,8 @@ impl App {
 
         // Not on a metered connection or without internet: the check waits
         // for a connection that will do, and checking by hand still works.
-        if self.settings.check_for_updates
+        if crate::updates::ENABLED
+            && self.settings.check_for_updates
             && !self.offline
             && !self.downloads_wait()
             && self
@@ -16070,7 +16071,8 @@ impl App {
     }
 
     fn check_for_updates(&mut self, manual: bool) {
-        if self.update_checking
+        if !crate::updates::ENABLED
+            || self.update_checking
             || (self.offline && self.update_source.is_github())
             || !matches!(
                 self.update_download,
@@ -32617,22 +32619,26 @@ mod tests {
         );
     }
 
-    /// The daily update check waits for a connection that is not metered,
-    /// and, where the app follows the system's word on it, for the internet.
-    /// Where it does not (Windows), a "no internet" hint holds nothing back.
     #[test]
-    fn a_metered_connection_puts_off_the_update_check() {
-        for (metered, online, follows, checked, why) in [
-            (false, true, true, true, "not checked on a free network"),
-            (true, true, false, false, "checked on a metered network"),
-            (false, false, true, false, "checked without internet"),
-            (
-                false,
-                false,
-                false,
-                true,
-                "held by a hint it does not follow",
-            ),
+    fn local_builds_ignore_manual_and_automatic_update_checks() {
+        let mut app = headless_app();
+        app.settings.check_for_updates = true;
+        app.settings.update_automatically = true;
+        app.check_for_updates(false);
+        app.apply(Action::CheckForUpdates, &egui::Context::default());
+        assert!(!app.update_checking);
+        assert!(app.last_update_check.is_none());
+    }
+
+    /// Local builds never ask for updates, regardless of network conditions
+    /// or saved preferences from an earlier build.
+    #[test]
+    fn local_builds_do_not_check_updates_on_any_network() {
+        for (metered, online, follows) in [
+            (false, true, true),
+            (true, true, false),
+            (false, false, true),
+            (false, false, false),
         ] {
             let mut app = headless_app();
             app.settings.check_for_updates = true;
@@ -32647,7 +32653,8 @@ mod tests {
                 app.background_frame(ui.ctx());
             });
             output.textures_delta.clear();
-            assert_eq!(app.last_update_check.is_some(), checked, "{why}");
+            assert!(app.last_update_check.is_none());
+            assert!(!app.update_checking);
         }
     }
 

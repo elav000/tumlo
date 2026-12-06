@@ -127,12 +127,12 @@ fn eq_preset_controls(app: &mut App, ui: &mut egui::Ui, current: Option<&str>) {
     ui.data_mut(|data| data.insert_temp(name_id, name));
 }
 
-/// The GitHub release page of the running version, opened by About's
-/// Release notes button. Every release is tagged `v` and its version.
+/// Written notes in this fork for the running source version.
 const RELEASE_NOTES_URL: &str = concat!(
     env!("CARGO_PKG_REPOSITORY"),
-    "/releases/tag/v",
-    env!("CARGO_PKG_VERSION")
+    "/blob/main/packaging/release-notes/v",
+    env!("CARGO_PKG_VERSION"),
+    ".md"
 );
 
 fn section_matches(needle: &str, title: &str, rows: &[RowText<'_>]) -> bool {
@@ -2631,43 +2631,36 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             update_checks.clone(),
             gettext(
                 locale,
-                "Checks GitHub once a day. No personal data is sent.",
+                "This fork does not publish builds. Rebuild from source to update.",
             ),
         ),
         RowText::new(
             update_automatically_label.clone(),
-            gettext(
-                locale,
-                "Downloads new releases in the background and installs them the next time Spotifast starts.",
-            ),
+            gettext(locale, "Install a new local build to update Tumlo."),
         ),
     ];
     if section_matches(&needle, &updates, &update_rows) {
         any_visible = true;
         section(ui, &palette, &updates, |ui| {
             filtered_row(ui, &palette, &needle, &updates, &update_rows[0], |ui| {
-                if widgets::switch(
-                    ui,
-                    &palette,
-                    &update_checks,
-                    &mut app.settings.check_for_updates,
-                )
-                .changed()
-                {
-                    changed = true;
-                }
+                ui.add_enabled_ui(crate::updates::ENABLED, |ui| {
+                    let mut enabled = crate::updates::ENABLED && app.settings.check_for_updates;
+                    if widgets::switch(ui, &palette, &update_checks, &mut enabled).changed() {
+                        app.settings.check_for_updates = enabled;
+                        changed = true;
+                    }
+                });
             });
             filtered_row(ui, &palette, &needle, &updates, &update_rows[1], |ui| {
-                if widgets::switch(
-                    ui,
-                    &palette,
-                    &update_automatically_label,
-                    &mut app.settings.update_automatically,
-                )
-                .changed()
-                {
-                    changed = true;
-                }
+                ui.add_enabled_ui(crate::updates::ENABLED, |ui| {
+                    let mut enabled = crate::updates::ENABLED && app.settings.update_automatically;
+                    if widgets::switch(ui, &palette, &update_automatically_label, &mut enabled)
+                        .changed()
+                    {
+                        app.settings.update_automatically = enabled;
+                        changed = true;
+                    }
+                });
             });
         });
     }
@@ -2722,7 +2715,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 } else {
                     &check_for_updates
                 };
-                if theme::soft_button(ui, &palette, Some(Icon::Refresh), check_label, false)
+                if ui
+                    .add_enabled_ui(crate::updates::ENABLED, |ui| {
+                        theme::soft_button(ui, &palette, Some(Icon::Refresh), check_label, false)
+                    })
+                    .inner
                     .clicked()
                     && !app.update_checking
                 {
@@ -3236,11 +3233,11 @@ mod tests {
     }
 
     #[test]
-    fn release_notes_open_the_running_version_release_page() {
+    fn release_notes_open_the_running_version_notes_in_the_fork() {
         assert_eq!(
             RELEASE_NOTES_URL,
             format!(
-                "https://github.com/crmne/spotifast/releases/tag/v{}",
+                "https://github.com/elav000/spotifast/blob/main/packaging/release-notes/v{}.md",
                 env!("CARGO_PKG_VERSION")
             )
         );

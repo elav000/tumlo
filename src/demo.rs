@@ -4818,13 +4818,56 @@ mod tests {
     }
 
     #[test]
+    fn local_build_update_controls_stay_disabled_with_saved_preferences_on() {
+        use egui::accesskit::{Role, Toggled};
+        let (ctx, mut app) = accessible_app("local-build-updates");
+        app.settings.check_for_updates = true;
+        app.settings.update_automatically = true;
+        app.open(Page::Settings);
+        for (query, labels) in [
+            (
+                "Updates",
+                vec!["Automatic update checks", "Update automatically"],
+            ),
+            ("About", vec!["Check for updates"]),
+        ] {
+            ctx.data_mut(|data| {
+                data.insert_temp(egui::Id::new("settings-filter"), query.to_owned());
+            });
+            accessible_frame(&ctx, &mut app, vec![]);
+            let tree = accessible_frame(&ctx, &mut app, vec![]);
+            for label in labels {
+                let role = if label == "Check for updates" {
+                    Role::Button
+                } else {
+                    Role::CheckBox
+                };
+                let id = accessible_node(&tree, label, role);
+                let node = &tree
+                    .nodes
+                    .iter()
+                    .find(|(node_id, _)| *node_id == id)
+                    .unwrap()
+                    .1;
+                assert!(node.is_disabled(), "{label}");
+                if role == Role::CheckBox {
+                    assert_eq!(node.toggled(), Some(Toggled::False), "{label}");
+                }
+            }
+        }
+        assert!(app.settings.check_for_updates);
+        assert!(app.settings.update_automatically);
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn settings_search_finds_complete_descriptions_and_current_status() {
         let (ctx, mut app) = accessible_app("settings-search-text");
         for (query, row) in [
             ("without a cover", "Compact track list"),
             ("Ctrl+0", "Interface zoom"),
             ("Not affiliated", "About"),
-            ("installs them the next time", "Update automatically"),
+            ("Install a new local build", "Update automatically"),
         ] {
             let query = if cfg!(target_os = "macos") && query == "Ctrl+0" {
                 "Cmd+0"

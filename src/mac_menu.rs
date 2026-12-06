@@ -438,7 +438,7 @@ mod mac_impl {
             let update_item = create_item(
                 mtm,
                 ns_string!("Check for Updates…"),
-                Some(sel!(checkForUpdates:)),
+                crate::updates::ENABLED.then_some(sel!(checkForUpdates:)),
                 ns_string!(""),
                 None,
                 Some(target),

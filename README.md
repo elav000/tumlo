@@ -25,3 +25,8 @@ Library and play them without a connection. Use **Remove download** in an
 album’s menu to clear its local copies together. **Remove all downloads** on
 Offline’s Home page clears saved audio for the active Jellyfin account.
 Ordinary Jellyfin playback also uses a completed local copy when available.
+
+Tumlo does not publish binary releases. Update checks and automatic updates are
+disabled, including for saved preferences from older builds. To refresh a local
+macOS install, quit Tumlo and run `packaging/macos/install-local.sh`. About links
+to this fork and its written release notes.
