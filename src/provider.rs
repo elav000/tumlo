@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod offline;
+pub mod stream;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Provider {

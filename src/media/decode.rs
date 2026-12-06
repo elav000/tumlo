@@ -17,6 +17,7 @@ pub struct AudioDecoder {
     format: Box<dyn FormatReader>,
     decoder: Box<dyn Decoder>,
     track: u32,
+    stream: crate::provider::stream::StreamInfo,
     sample_rate: u32,
     channels: usize,
     frames: Option<u64>,
@@ -62,10 +63,31 @@ impl AudioDecoder {
         let decoder = symphonia::default::get_codecs()
             .make(&parameters, &DecoderOptions::default())
             .map_err(|_| "Unsupported audio codec.".to_owned())?;
+        let codec = symphonia::default::get_codecs()
+            .get_codec(parameters.codec)
+            .map(|codec| codec.short_name)
+            .unwrap_or("unknown");
+        let pcm = codec.starts_with("pcm_") && !codec.contains("alaw") && !codec.contains("mulaw");
+        let lossless = codec == "flac" || pcm;
+        let stream = crate::provider::stream::StreamInfo {
+            codec: if pcm {
+                "PCM".into()
+            } else {
+                codec.to_ascii_uppercase()
+            },
+            lossless,
+            bit_depth: lossless
+                .then_some(parameters.bits_per_sample)
+                .flatten()
+                .filter(|bits| *bits > 0),
+            sample_rate_hz: Some(rate),
+            ..Default::default()
+        };
         Ok(Self {
             format,
             decoder,
             track: id,
+            stream,
             sample_rate: rate,
             channels,
             frames: parameters.n_frames,
@@ -78,6 +100,11 @@ impl AudioDecoder {
             startup_recovery: true,
             startup_decode_errors: 0,
         })
+    }
+
+    /// Facts from the opened bytes, before the shared DSP path resamples them.
+    pub fn stream_info(&self) -> crate::provider::stream::StreamInfo {
+        self.stream.clone()
     }
 
     pub fn sample_rate(&self) -> u32 {
@@ -252,6 +279,42 @@ impl AudioDecoder {
 mod tests {
     use super::AudioDecoder;
     use std::io::Cursor;
+
+    #[test]
+    fn stream_info_comes_from_opened_audio_before_resampling() {
+        for (bytes, codec, rate, depth, lossless) in [
+            (
+                include_bytes!("../testdata/jellyfin-tone.wav").as_slice(),
+                "PCM",
+                48_000,
+                Some(16),
+                true,
+            ),
+            (
+                include_bytes!("../testdata/jellyfin-noise.flac").as_slice(),
+                "FLAC",
+                44_100,
+                Some(24),
+                true,
+            ),
+            (
+                include_bytes!("../testdata/jellyfin-tone.mp3").as_slice(),
+                "MP3",
+                44_100,
+                None,
+                false,
+            ),
+        ] {
+            let decoder = AudioDecoder::open(Box::new(Cursor::new(bytes.to_vec()))).unwrap();
+            let info = decoder.stream_info();
+            assert_eq!(info.codec, codec);
+            assert_eq!(info.sample_rate_hz, Some(rate));
+            assert_eq!(info.bit_depth, depth);
+            assert_eq!(info.lossless, lossless);
+            assert!(info.quality_tier_kbps.is_none());
+            assert!(info.normalization.is_none());
+        }
+    }
 
     #[test]
     fn skips_bounded_undecodable_mp3_leader_and_recovers() {

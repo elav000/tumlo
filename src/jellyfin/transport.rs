@@ -42,6 +42,7 @@ pub struct Snapshot {
     pub loading: bool,
     pub finished: bool,
     pub approximate_seek: bool,
+    pub stream: Option<crate::provider::stream::StreamInfo>,
     download_audio_format: Option<crate::app::AudioFormat>,
     pub error: Option<String>,
     pub volume: u8,
@@ -199,6 +200,31 @@ impl Transport {
         snapshot.context_order = Arc::new(state.controller.context.order.clone().into_vec());
         snapshot.queued = state.controller.manual.clone();
         snapshot
+    }
+
+    /// Read only stream facts for the exact playback owner, without cloning
+    /// the potentially large queue and playback order on every footer frame.
+    pub(crate) fn stream_for(
+        &self,
+        stamp: &crate::provider::ProviderStamp,
+        uri: &str,
+    ) -> Option<crate::provider::stream::StreamInfo> {
+        let state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
+        let job = state.template.as_ref()?;
+        let snapshot = &state.snapshot;
+        let item = snapshot.item.as_ref()?;
+        if *stamp != crate::provider::ProviderStamp::jellyfin(&job.source)
+            || snapshot.source_id.as_deref() != Some(job.source.id.as_str())
+            || uri != format!("jellyfin:{}:{}", job.source.id, item.id)
+            || snapshot.error.is_some()
+            || snapshot.finished
+            || !state
+                .request
+                .is_some_and(|request| self.config.output.is_current(request))
+        {
+            return None;
+        }
+        snapshot.stream.clone()
     }
 
     /// A fresh catalog result can enrich an older saved song's artwork without
@@ -737,6 +763,7 @@ impl Transport {
         state.request = None;
         state.snapshot.playing = false;
         state.snapshot.loading = false;
+        state.snapshot.stream = None;
         self.shared.changed.notify_one();
     }
 
@@ -774,12 +801,55 @@ impl Transport {
     }
 
     #[cfg(any(test, feature = "demo"))]
+    pub fn demo_stream(&self, stream: crate::provider::stream::StreamInfo) {
+        let epoch = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .epoch;
+        self.shared.publish_stream(epoch, stream);
+    }
+
+    #[cfg(any(test, feature = "demo"))]
     pub fn demo_natural_end(&self) {
         let mut state = self.shared.state.lock().unwrap_or_else(|p| p.into_inner());
         state.snapshot.playing = true;
         natural_advance(&mut state);
         drop(state);
         self.shared.waker.wake();
+    }
+}
+
+impl Shared {
+    fn publish_decoder(&self, epoch: u64, decoder: &AudioDecoder, file_length: u64) -> bool {
+        let mut stream = decoder.stream_info();
+        // The opened file's average includes container overhead. It is not an
+        // encoder tier, nor metadata copied from the catalog's original file.
+        stream.estimated_bitrate = true;
+        stream.bitrate_kbps = decoder
+            .duration_ms()
+            .filter(|duration| *duration > 0)
+            .and_then(|duration| {
+                file_length
+                    .checked_mul(8)?
+                    .checked_add(duration / 2)?
+                    .checked_div(duration)
+            })
+            .and_then(|rate| u32::try_from(rate).ok())
+            .filter(|rate| *rate > 0);
+        self.publish_stream(epoch, stream)
+    }
+
+    fn publish_stream(&self, epoch: u64, stream: crate::provider::stream::StreamInfo) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if state.epoch != epoch || state.cancel.load(Ordering::SeqCst) {
+            return false;
+        }
+        state.snapshot.stream = Some(stream);
+        drop(state);
+        self.waker.wake();
+        true
     }
 }
 
@@ -1151,6 +1221,7 @@ fn run(dirs: AppDirs, shared: Arc<Shared>, initial_config: EngineConfig) {
             Err(error) => {
                 log::warn!("Jellyfin playback stopped: {error}");
                 state.snapshot.error = Some(error);
+                state.snapshot.stream = None;
                 state.snapshot.playing = false;
                 state.snapshot.loading = false;
             }
@@ -1320,6 +1391,9 @@ fn session(
         let file_length = source.length();
         (AudioDecoder::open(Box::new(source))?, file_length, transfer)
     };
+    if !shared.publish_decoder(epoch, &decoder, file_length) {
+        return Ok(false);
+    }
     let mut decoder = BufferedDecoder::new(decoder, cancel.clone())?;
     let control = AudioControl::new(job.config.buffer_ms);
     let inner = RodioSink::new(
@@ -1630,6 +1704,80 @@ mod tests {
             }]),
         );
         assert_eq!(player.snapshot().index, 2);
+    }
+
+    #[test]
+    fn stream_facts_follow_the_opened_copy_and_transport_epoch() {
+        let transport = transport();
+        let mut original = item("a");
+        original.media_streams = Some(vec![super::super::MediaStream {
+            kind: Some("Audio".into()),
+            codec: Some("flac".into()),
+            sample_rate: Some(96_000),
+            channels: Some(2),
+            bit_depth: Some(24),
+            bit_rate: None,
+        }]);
+        let tracks = vec![original.clone(), item("b")];
+        transport.play(source(), "album".into(), original, Some(tracks));
+        let epoch = transport.shared.state.lock().unwrap().epoch;
+        // A downloaded MP3 must override the catalog's original FLAC facts.
+        let decoder = AudioDecoder::open(Box::new(std::io::Cursor::new(
+            include_bytes!("../testdata/jellyfin-tone.mp3").to_vec(),
+        )))
+        .unwrap();
+        let info = decoder.stream_info();
+        assert!(transport.shared.publish_decoder(
+            epoch,
+            &decoder,
+            include_bytes!("../testdata/jellyfin-tone.mp3").len() as u64
+        ));
+        let stamp = crate::provider::ProviderStamp::jellyfin(&source());
+        let uri = format!("jellyfin:{}:a", source().id);
+        let stream = transport.stream_for(&stamp, &uri).unwrap();
+        assert_eq!(stream.codec, "MP3");
+        assert!(stream.estimated_bitrate);
+        assert!(
+            stream
+                .bitrate_kbps
+                .is_some_and(|rate| (128..180).contains(&rate))
+        );
+        assert!(stream.bit_depth.is_none());
+        let mut other = source();
+        other.user_id.push('x');
+        assert!(
+            transport
+                .stream_for(&crate::provider::ProviderStamp::jellyfin(&other), &uri)
+                .is_none()
+        );
+        assert!(
+            transport
+                .stream_for(&stamp, "jellyfin:another:track")
+                .is_none()
+        );
+        {
+            let mut state = transport.shared.state.lock().unwrap();
+            state.snapshot.error = Some("decode failed".into());
+        }
+        assert!(transport.stream_for(&stamp, &uri).is_none());
+        {
+            let mut state = transport.shared.state.lock().unwrap();
+            state.snapshot.error = None;
+            state.snapshot.finished = true;
+        }
+        assert!(transport.stream_for(&stamp, &uri).is_none());
+        transport.shared.state.lock().unwrap().snapshot.finished = false;
+        transport.step(true);
+        assert!(transport.snapshot().stream.is_none());
+        assert!(!transport.shared.publish_stream(epoch, info.clone()));
+        assert!(transport.snapshot().stream.is_none());
+        let epoch = transport.shared.state.lock().unwrap().epoch;
+        assert!(transport.shared.publish_stream(epoch, info.clone()));
+        transport.suspend();
+        assert!(transport.snapshot().stream.is_none());
+        assert!(!transport.shared.publish_stream(epoch, info));
+        transport.stop();
+        assert!(transport.snapshot().stream.is_none());
     }
 
     #[test]

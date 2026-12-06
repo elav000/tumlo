@@ -930,3 +930,16 @@ Starting playback from Offline narrows its playback context to saved tracks
 and uses only local audio for that context. Ordinary Jellyfin playback opens
 a completed local file first and can fall back to streaming if the file is
 missing or unreadable. The stream range cache has a separate budget.
+
+### Playback format badge
+
+The player bar reads stream details from the playback owner, independently of
+the provider being browsed. Spotify Soloist supplies its own stream report.
+Jellyfin supplies codec, source bit depth and sample rate from the decoder's
+probe of the actual opened audio, for streaming and offline downloads alike.
+These describe the encoded source before the shared DSP path resamples it.
+Where duration and file size are known, bitrate is an estimated average that
+includes container overhead, marked `~` in the badge and the tooltip’s bitrate. Unknown details are omitted. Jellyfin never inherits Spotify
+quality tiers or Soloist normalization details. Starting another track clears
+the old stream details until the new audio opens. No extra network request is
+needed for the badge.

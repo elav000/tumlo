@@ -30,3 +30,8 @@ Tumlo does not publish binary releases. Update checks and automatic updates are
 disabled, including for saved preferences from older builds. To refresh a local
 macOS install, quit Tumlo and run `packaging/macos/install-local.sh`. About links
 to this fork and its written release notes.
+
+The player bar's format badge follows the provider playing the song. Jellyfin
+reports the opened audio's codec, bit depth and sample rate, including offline
+copies. A bitrate prefixed with `~` is an average estimated from file size.
+Unknown details stay hidden; Spotify Soloist keeps its own reported details.

@@ -1266,6 +1266,11 @@ pub fn apply_flags(app: &mut App, page: Option<&str>, show: Option<&str>) {
                 "track0".into(),
             ));
             app.jellyfin_player.demo_ready(65_000, true);
+            let decoder = crate::media::decode::AudioDecoder::open(Box::new(std::io::Cursor::new(
+                include_bytes!("testdata/jellyfin-noise.flac").to_vec(),
+            )))
+            .expect("demo FLAC fixture");
+            app.jellyfin_player.demo_stream(decoder.stream_info());
             app.show_queue_panel = page.starts_with("jellyfin-queue");
             if matches!(page, "jellyfin-queue-manual" | "jellyfin-queue-recent") {
                 app.apply_jellyfin_action(crate::jellyfin::browser::BrowserAction::Queue(
@@ -13802,6 +13807,112 @@ mod tests {
         }
         app.backend.shutdown();
     }
+    #[cfg(feature = "demo")]
+    #[test]
+    fn a_new_spotify_track_waits_for_an_identified_stream_report() {
+        let (_ctx, mut app) = accessible_app("spotify-stream-generation");
+        apply_flags(&mut app, None, Some("soloist-playing"));
+        let first = app.playback_now_playing().unwrap();
+        app.soloist_streams.push(crate::soloist::quality::Stream {
+            codec: "vorbis".into(),
+            bitrate: 160_000,
+            sample_rate: 44_100,
+            ..Default::default()
+        });
+        app.remote.as_mut().unwrap().state.item = Some(PlayableItem::Track(track(1)));
+        let next = app.playback_now_playing().unwrap();
+        assert_ne!(next.uri, first.uri);
+        assert!(
+            app.playback_stream(&next).is_none(),
+            "unidentified reports cannot label a new track"
+        );
+        let mut report = app.soloist_streams[0].clone();
+        report.uri = next.uri.clone();
+        app.soloist_streams.push(report);
+        assert!(app.playback_stream(&next).is_some());
+        app.backend.shutdown();
+    }
+
+    #[cfg(feature = "demo")]
+    #[test]
+    fn spotify_stream_badge_follows_playback_while_browsing_jellyfin() {
+        let (ctx, mut app) = accessible_app("spotify-stream-provider");
+        apply_flags(&mut app, None, Some("soloist-playing"));
+        app.jellyfin.demo("jellyfin-tracks");
+        let now = app.playback_now_playing().unwrap();
+        assert_eq!(now.stamp, crate::provider::ProviderStamp::Spotify);
+        assert_eq!(app.playback_stream(&now).unwrap().label(), "FLAC 24/44.1");
+        view_frame(&ctx, &mut app, vec![], crate::ui::player_bar::show);
+        let text = view_frame(&ctx, &mut app, vec![], crate::ui::player_bar::show);
+        assert!(text.iter().any(|(label, _)| label == "FLAC 24/44.1"));
+        app.apply(
+            Action::Jellyfin(crate::jellyfin::browser::BrowserAction::Play(
+                "track0".into(),
+            )),
+            &ctx,
+        );
+        assert!(
+            app.playback_stream(&now).is_none(),
+            "the old provider's report cannot survive a handoff"
+        );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn jellyfin_footer_never_uses_an_unidentified_soloist_stream() {
+        let (ctx, mut app) = accessible_app("jellyfin-stream-ownership");
+        app.jellyfin.demo("jellyfin-tracks");
+        app.apply(
+            Action::Jellyfin(crate::jellyfin::browser::BrowserAction::Play(
+                "track0".into(),
+            )),
+            &ctx,
+        );
+        let now = app.playback_now_playing().unwrap();
+        assert!(
+            app.playback_stream(&now).is_none(),
+            "loading has no verified stream yet"
+        );
+        app.jellyfin_player.demo_ready(0, true);
+        let decoder = crate::media::decode::AudioDecoder::open(Box::new(std::io::Cursor::new(
+            include_bytes!("testdata/jellyfin-noise.flac").to_vec(),
+        )))
+        .unwrap();
+        app.jellyfin_player.demo_stream(decoder.stream_info());
+        app.jellyfin.provider = crate::provider::Provider::Spotify;
+        assert_eq!(app.playback_stream(&now).unwrap().label(), "FLAC 24/44.1");
+        let mut stale = now.clone();
+        stale.uri.push_str("-previous");
+        assert!(app.playback_stream(&stale).is_none());
+        stale = now.clone();
+        if let crate::provider::ProviderStamp::Jellyfin { account, .. } = &mut stale.stamp {
+            *account = "another-account".into();
+        }
+        assert!(app.playback_stream(&stale).is_none());
+        app.soloist_device_id = Some("soloist".into());
+        app.selected_device = Some("soloist".into());
+        app.soloist_streams.push(crate::soloist::quality::Stream {
+            codec: "vorbis".into(),
+            bitrate: 160_000,
+            sample_rate: 44_100,
+            ..Default::default()
+        });
+        assert_eq!(
+            app.playback_provider(),
+            Some(crate::provider::Provider::Jellyfin)
+        );
+        view_frame(&ctx, &mut app, vec![], crate::ui::player_bar::show);
+        let text = view_frame(&ctx, &mut app, vec![], crate::ui::player_bar::show);
+        assert!(
+            !text.iter().any(|(label, _)| label == "Vorbis 160"),
+            "{text:?}"
+        );
+        assert!(text.iter().any(|(label, _)| label == "FLAC 24/44.1"));
+        app.jellyfin_player.stop();
+        assert!(app.playback_stream(&now).is_none());
+        app.backend.shutdown();
+    }
+
     /// The device popup lists this computer's audio outputs on request,
     /// by name, and writes the chosen one's id to `audio_device`; System
     /// default clears it (#963).

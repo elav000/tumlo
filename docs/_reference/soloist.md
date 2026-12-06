@@ -174,8 +174,10 @@ song with its bit depth and sample rate, such as `FLAC 24/44.1`, or the
 bitrate for a lossy stream, such as `Vorbis 160`. Lossless shows in the accent
 colour. The bit depth follows from Spotify's quality tier and the file's
 bitrate. Hovering the badge lists the bitrate, the quality tier, the decoded
-and output formats and whether normalization is on. It appears only while
-Soloist on this computer plays, and gives way first in a narrow window.
+and output formats and whether normalization is on. These Soloist details appear only while Spotify Soloist on this computer owns
+playback, and give way first in a narrow window. Jellyfin supplies its own
+[decoder-reported stream details](/how-it-connects/#playback-format-badge) to
+the same badge.
 
 Its
 [startup options](https://developer.spotify.com/documentation/soloist/reference/command-line)
