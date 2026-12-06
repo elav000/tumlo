@@ -6,7 +6,7 @@ edition = "2024"
 rust-version = "1.98"
 license = "MIT"
 description = "A native multi-provider music player"
-repository = "https://github.com/crmne/spotifast"
+repository = "https://github.com/elav000/spotifast"
 keywords = ["music", "jellyfin", "spotify", "egui", "player"]
 categories = ["multimedia::audio"]
 

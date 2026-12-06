@@ -29,6 +29,9 @@ use fastframe_update::{MacConfig, ManagedUpdate, ReqwestTransport, UpdateConfig}
 use std::path::Path;
 use std::sync::Mutex;
 
+/// This fork ships local source builds, with no published update artifacts.
+pub const ENABLED: bool = false;
+
 /// The version this build is.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -58,6 +61,10 @@ pub const CONFIG: UpdateConfig = UpdateConfig {
 
 /// An updater on Spotifast's HTTP client, through the configured proxy.
 pub fn updater(proxy: &crate::settings::ProxyConfig) -> anyhow::Result<Updater> {
+    anyhow::ensure!(
+        ENABLED,
+        "This fork does not publish builds. Rebuild from source to update."
+    );
     cached_updater(&UPDATER, proxy, || {
         let builder = crate::http::blocking_builder(proxy).map_err(anyhow::Error::msg)?;
         Ok(Updater::new(CONFIG, ReqwestTransport::new(builder)?))
@@ -105,6 +112,9 @@ pub fn offer(release: &str, automatic: bool, newest_run: Option<&str>) -> Offer 
 /// helper took it and this process must quit now; it relaunches Spotifast
 /// with `arguments` once the new version is in place.
 pub fn install_kept(automatic: bool, newest_run: Option<&str>, arguments: Vec<String>) -> bool {
+    if !ENABLED {
+        return false;
+    }
     let updater = Updater::new(CONFIG, NoNetwork);
     let prepared = match updater.kept() {
         Ok(Some(prepared)) => prepared,
@@ -472,6 +482,13 @@ mod tests {
             "the new updater must recognize an existing Spotifast bundle"
         );
         assert_eq!(CONFIG.current_version, env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn local_builds_cannot_check_download_or_install_updates() {
+        let error = updater(&crate::settings::ProxyConfig::default()).unwrap_err();
+        assert!(error.to_string().contains("does not publish builds"));
+        assert!(!install_kept(true, Some(VERSION), Vec::new()));
     }
 
     #[test]
