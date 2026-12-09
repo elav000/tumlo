@@ -879,6 +879,11 @@ makes it available for the next Spotify play request. Device selection or
 playback begins when the listener asks for it. Pressing Play on the saved song
 while Soloist is reconnecting keeps the request until its device is verified.
 
+When Tumlo reopens in Jellyfin alone, opening Settings leaves Soloist idle and
+its status reads **Soloist isn't running**. Switching to Spotify starts the
+configured player. A saved mixed queue or playback context with Spotify songs
+can also prepare Soloist while Jellyfin is open.
+
 On Linux with PipeWire as the audio server, the managed child is given a
 private input through `--pipewire-device`. A PipeWire with no sink or sound
 card, running beside PulseAudio, carries no route, and the child is started

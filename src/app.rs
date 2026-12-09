@@ -4073,6 +4073,10 @@ impl App {
     fn on_soloist(&mut self, update: crate::soloist::Update) {
         use crate::soloist::{Status, Update};
         match update {
+            // A restart stops the old process first. Its stop acknowledgement
+            // must not replace the start we've already shown.
+            Update::Status(Status::Off)
+                if self.settings.soloist_enabled && matches!(self.soloist_status, Status::Starting) => {}
             Update::Status(status) => {
                 let ready = matches!(status, Status::Ready { .. });
                 if matches!(status, Status::Ready { .. } | Status::Pairing { .. }) { self.soloist_key.clear(); }
@@ -28102,6 +28106,8 @@ mod tests {
         app.soloist_resume = true;
         app.on_soloist(Update::Status(Status::Failed(Failure::KeyStore)));
         app.apply(Action::RetrySoloist, &ctx);
+        app.on_soloist(Update::Status(Status::Off));
+        assert!(matches!(app.soloist_status, Status::Starting));
         assert!(app.soloist_resume);
         app.apply(Action::SetSoloist(false), &ctx);
         assert!(!app.soloist_resume);
@@ -28348,6 +28354,57 @@ mod tests {
             app.jellyfin.view,
             crate::jellyfin::browser::View::Libraries
         ));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn soloist_settings_show_idle_on_jellyfin_startup_until_spotify_is_selected() {
+        use crate::{provider::Provider, soloist::Status};
+
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut app = test_app("jellyfin-startup-soloist-idle");
+        app.attach(&ctx);
+        app.locale = crate::i18n::Locale::English;
+        app.backend.set_offline(true);
+        app.jellyfin.demo("jellyfin-tracks");
+        app.settings.soloist_enabled = true;
+        app.handle_auth(AuthStatus::Connected {
+            username: "listener".into(),
+        });
+        app.apply(Action::Open(Page::Settings), &ctx);
+
+        let draw_settings = |app: &mut App| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| crate::ui::settings::show(app, ui),
+            );
+            output.textures_delta.clear();
+            output.platform_output.accesskit_update.unwrap()
+        };
+        let idle = draw_settings(&mut app);
+        assert!(matches!(app.soloist_status, Status::Off));
+        assert!(
+            idle.nodes
+                .iter()
+                .any(|(_, node)| node.value() == Some("Soloist isn't running"))
+        );
+
+        app.select_provider(Provider::Spotify);
+        assert!(matches!(app.soloist_status, Status::Starting));
+        let starting = draw_settings(&mut app);
+        assert!(
+            starting
+                .nodes
+                .iter()
+                .any(|(_, node)| node.value() == Some("Starting Soloist…"))
+        );
         app.backend.shutdown();
     }
 

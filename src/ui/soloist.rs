@@ -891,7 +891,8 @@ fn status_text(app: &App) -> Cow<'static, str> {
             gettext(locale, "Ready on this computer.")
         }
         Status::Ready { .. } => gettext(locale, "Verifying Soloist…"),
-        Status::Off | Status::Starting => gettext(locale, "Starting Soloist…"),
+        Status::Off => gettext(locale, "Soloist isn't running"),
+        Status::Starting => gettext(locale, "Starting Soloist…"),
         Status::Downloading { received, total } => {
             let downloading = gettext(locale, "Downloading Soloist…");
             let percent = (*received * 100).checked_div(*total).unwrap_or(0);
@@ -955,7 +956,9 @@ pub(super) fn settings(
             app.actions.push(Action::EnableSoloist);
         }
     });
-    if matches!(app.soloist_status, Status::Ready { .. }) && app.soloist_device_id.is_some() {
+    if matches!(app.soloist_status, Status::Off)
+        || (matches!(app.soloist_status, Status::Ready { .. }) && app.soloist_device_id.is_some())
+    {
         filtered_note(ui, &palette, needle, section, &rows[STATUS]);
     } else {
         filtered_row(ui, &palette, needle, section, &rows[STATUS], |ui| {
