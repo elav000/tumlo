@@ -197,7 +197,7 @@ fn jellyfin_source_name(source: &crate::jellyfin::browser::Source) -> &str {
     }
 }
 
-fn provider_menu(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
+fn provider_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, palette: &Palette) {
     let locale = app.locale;
     let jellyfin_selected = app.jellyfin_selected();
     let separate = app.catalog_scope() == crate::provider::CatalogScope::Separate;
@@ -268,7 +268,7 @@ fn provider_menu(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
                 Some(Icon::Jellyfin),
                 &gettext(locale, "Jellyfin"),
                 |ui| {
-                    ui.set_width(220.0);
+                    ui.ui().set_width(220.0);
                     for source in &sources {
                         let active = app
                             .jellyfin
@@ -748,7 +748,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             Some(Icon::Music),
                             &gettext(locale, "Provider"),
                             |ui| {
-                                ui.set_width(200.0);
+                                ui.ui().set_width(200.0);
                                 provider_menu(app, ui, &palette);
                             },
                         );
