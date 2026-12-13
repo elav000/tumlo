@@ -11,7 +11,7 @@ use std::sync::{
 use crate::{
     backend::Waker,
     credentials::{NativeStore, PREVIOUS_SERVICE},
-    jellyfin::{Account, Challenge, Client, Error, Item, Token, browser::*},
+    jellyfin::{Account, Challenge, Client, Error, Item, Token, browser::*, remote},
     paths::AppDirs,
 };
 
@@ -46,6 +46,7 @@ pub fn spawn(
             let mut combined_search_tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
             let mut combined_home_tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
             let mut combined_library_tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
+            let mut remote_task: Option<tokio::task::JoinHandle<()>> = None;
             let mut worker = Worker {
                 dirs,
                 events,
@@ -63,6 +64,37 @@ pub fn spawn(
             };
             while let Ok(job) = rx.recv() {
                 worker.catalog_request = job.catalog_request;
+                if let Command::RemotePlayback { source, revision } = job.command {
+                    if let Some(previous) = remote_task.take() {
+                        previous.abort();
+                    }
+                    if let Some(source) = source
+                        && !matches!(job.proxy, crate::settings::ProxyConfig::Invalid(_))
+                        && worker
+                            .source
+                            .as_ref()
+                            .is_some_and(|active| active.same_identity(&source))
+                        && let Some(token) = &worker.token
+                        && let Ok(client) =
+                            remote::client(&source.server_url, &source.device_id, &job.proxy)
+                    {
+                        let token = Token(token.0.clone());
+                        let events = worker.events.clone();
+                        let waker = worker.waker.clone();
+                        remote_task = Some(catalog_runtime.spawn(remote::run(
+                            client,
+                            token,
+                            move |command| {
+                                let _ = events.send(Event {
+                                    generation: job.generation,
+                                    reply: Reply::RemotePlayback { revision, command },
+                                });
+                                waker.wake();
+                            },
+                        )));
+                    }
+                    continue;
+                }
                 if !worker.current(job.generation)
                     && !matches!(
                         &job.command,
@@ -1027,6 +1059,7 @@ impl Worker {
             }
             Command::Browse { .. }
             | Command::Download { .. }
+            | Command::RemotePlayback { .. }
             | Command::SearchAll { .. }
             | Command::HomeAll { .. }
             | Command::LibraryAll { .. } => {

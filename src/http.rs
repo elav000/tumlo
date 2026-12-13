@@ -72,12 +72,18 @@ pub fn build_client(proxy: &ProxyConfig) -> Result<reqwest::Client, String> {
 /// Collection mutations must not be replayed after an uncertain response.
 /// Keep the configured proxy and user agent, but disable retries and redirects.
 pub(crate) fn build_collection_client(proxy: &ProxyConfig) -> Result<reqwest::Client, String> {
-    client_builder(proxy)?
-        .retry(reqwest::retry::never())
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(20))
+    collection_client_builder(proxy)?
         .build()
         .map_err(|error| error.without_url().to_string())
+}
+
+pub(crate) fn collection_client_builder(
+    proxy: &ProxyConfig,
+) -> Result<reqwest::ClientBuilder, String> {
+    Ok(client_builder(proxy)?
+        .retry(reqwest::retry::never())
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(20)))
 }
 
 pub fn build_blocking(

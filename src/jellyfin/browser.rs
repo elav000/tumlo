@@ -172,6 +172,10 @@ pub enum Command {
         cancel: Option<Arc<tokio::sync::Notify>>,
     },
     Report(super::reporting::Report),
+    RemotePlayback {
+        source: Option<Source>,
+        revision: u64,
+    },
     Playlists(Source),
     Edit {
         source: Source,
@@ -242,6 +246,10 @@ pub enum Reply {
     ReportError {
         source: Source,
         error: Option<String>,
+    },
+    RemotePlayback {
+        revision: u64,
+        command: super::remote::Command,
     },
     Playlists {
         source: Source,
@@ -416,6 +424,9 @@ pub struct Browser {
     pub filter: String,
     pub reporter: super::reporting::Reporter,
     pub report_error: Option<String>,
+    remote_target: Option<(Source, ProxyConfig)>,
+    remote_revision: u64,
+    pub(crate) remote_commands: Vec<super::remote::Command>,
     pub(crate) offline_catalog: bool,
     download_index_loading: bool,
     pub download_pending: bool,
@@ -506,6 +517,9 @@ impl Browser {
             album_grid: None,
             filter: String::new(),
             reporter: super::reporting::Reporter::default(),
+            remote_target: None,
+            remote_revision: 0,
+            remote_commands: Vec::new(),
             report_error: None,
             offline_catalog: false,
             download_index_loading: false,
@@ -577,6 +591,7 @@ impl Browser {
                     | Reply::Favorited { .. }
                     | Reply::Playlists { .. }
                     | Reply::ReportError { .. }
+                    | Reply::RemotePlayback { .. }
                     | Reply::Downloaded { .. }
                     | Reply::DownloadProgress { .. }
                     | Reply::Recent { .. }
@@ -691,6 +706,11 @@ impl Browser {
                     .is_some_and(|current| current.same_identity(&source))
                 {
                     self.report_error = error;
+                }
+            }
+            Reply::RemotePlayback { revision, command } => {
+                if revision == self.remote_revision && self.remote_target.is_some() {
+                    self.remote_commands.push(command);
                 }
             }
             Reply::Playlists { source, result } => {
@@ -1209,9 +1229,49 @@ impl Browser {
                         loading: snapshot.loading,
                     })
             });
+        let remote_source = current
+            .as_ref()
+            .filter(|playback| {
+                (playback.playing && !playback.loading)
+                    || self
+                        .remote_target
+                        .as_ref()
+                        .is_some_and(|(source, _)| source.same_identity(&playback.source))
+            })
+            .map(|playback| &playback.source);
+        let changed = match (&self.remote_target, remote_source) {
+            (Some((old_source, old_proxy)), Some(source)) => {
+                !old_source.same_identity(source) || old_proxy != proxy
+            }
+            (None, None) => false,
+            _ => true,
+        };
+        let change = changed.then(|| remote_source.cloned());
         for report in self.reporter.update(current, Instant::now()) {
             self.send(proxy, Command::Report(report));
         }
+        if let Some(remote_source) = change {
+            self.remote_revision = self.remote_revision.wrapping_add(1);
+            self.remote_commands.clear();
+            self.remote_target = remote_source.clone().map(|source| (source, proxy.clone()));
+            self.send(
+                proxy,
+                Command::RemotePlayback {
+                    source: remote_source,
+                    revision: self.remote_revision,
+                },
+            );
+        }
+    }
+
+    pub(crate) fn owns_remote_playback(&self, source_id: Option<&str>) -> bool {
+        self.remote_target.as_ref().is_some_and(|(source, _)| {
+            source_id == Some(source.id.as_str())
+                && self
+                    .source
+                    .as_ref()
+                    .is_some_and(|current| current.same_identity(source))
+        })
     }
 
     pub fn load_playlists(&mut self, proxy: &ProxyConfig) {

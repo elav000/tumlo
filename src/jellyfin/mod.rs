@@ -6,6 +6,7 @@
 
 pub mod catalog;
 pub mod downloads;
+pub(crate) mod remote;
 pub mod reporting;
 
 use std::ops::Range;
@@ -182,9 +183,19 @@ impl Client {
     /// base address must not forward an access token to another endpoint.
     /// Build a new client after a proxy change.
     pub fn new(server: &str, device_id: &str, proxy: &ProxyConfig) -> Result<Self, Error> {
+        Self::with_http(server, device_id, || {
+            crate::http::build_collection_client(proxy)
+        })
+    }
+
+    fn with_http(
+        server: &str,
+        device_id: &str,
+        build: impl FnOnce() -> Result<HttpClient, String>,
+    ) -> Result<Self, Error> {
         validate_header_value(device_id)?;
         let base = normalize_server(server)?;
-        let http = crate::http::build_collection_client(proxy).map_err(|_| Error::Configuration)?;
+        let http = build().map_err(|_| Error::Configuration)?;
         let authorization = format!(
             "MediaBrowser Client=\"{}\", Device=\"Desktop\", DeviceId=\"{device_id}\", Version=\"{}\"",
             crate::brand::PRODUCT_NAME,
