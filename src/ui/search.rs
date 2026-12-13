@@ -156,7 +156,7 @@ fn combined_result_row(
         ui.allocate_exact_size(vec2(ui.available_width(), HEIGHT), Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
-            egui::WidgetType::Button,
+            egui::Role::Button,
             ui.is_enabled(),
             accessibility_label.clone(),
         )
@@ -254,10 +254,9 @@ fn combined_result_row(
         app.actions.push(item.open.clone());
     }
     if !item.menu.is_empty() {
-        egui::Popup::context_menu(&response)
+        fastframe_ui::Menu::new()
             .id(ui.make_persistent_id(("combined-result-menu", item.reference.uri())))
-            .frame(widgets::menu_frame(&palette))
-            .show(|ui| {
+            .show_context(&response, |ui| {
                 for (label, action) in &item.menu {
                     if widgets::menu_item(ui, &palette, None, label) {
                         app.actions.push(action.clone());
@@ -1091,7 +1090,7 @@ fn provider(app: &mut App, ui: &mut egui::Ui) {
             });
         response.response.widget_info(|| {
             let mut info = egui::WidgetInfo::labeled(
-                egui::WidgetType::ComboBox,
+                egui::Role::ComboBox,
                 ui.is_enabled(),
                 gettext(app.locale, "Search collection"),
             );

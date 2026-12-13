@@ -483,9 +483,7 @@ pub(super) fn detail_controls(
                 palette.text,
                 &gettext(app.locale, "More"),
             );
-            egui::Popup::menu(&more)
-                .frame(widgets::menu_frame(&palette))
-                .show(|ui| widgets::detail_menu_items(ui, app, menu));
+            fastframe_ui::Menu::new().show(&more, |ui| widgets::detail_menu_items(ui, app, menu));
         }
         extra(app, ui);
     });
@@ -1350,7 +1348,10 @@ struct SongRowsView<'t, 'a> {
 impl<'t> SongRowsView<'t, '_> {
     fn display_row(&self, row: usize) -> usize {
         self.disc_rows
-            .and_then(|rows| rows.iter().position(|entry| *entry == DiscTableRow::Track(row)))
+            .and_then(|rows| {
+                rows.iter()
+                    .position(|entry| *entry == DiscTableRow::Track(row))
+            })
             .unwrap_or(row)
     }
 
@@ -1479,7 +1480,9 @@ impl SongRows<'_, '_> {
             row_ui
         };
         let Some(row) = view.track_at(display_row) else {
-            if let Some(DiscTableRow::Heading(disc)) = view.disc_rows.and_then(|rows| rows.get(display_row)) {
+            if let Some(DiscTableRow::Heading(disc)) =
+                view.disc_rows.and_then(|rows| rows.get(display_row))
+            {
                 disc_heading(&mut row_child(ui), &palette, locale, *disc, rect.height());
             }
             return;
@@ -1574,7 +1577,7 @@ impl SongRows<'_, '_> {
         let cell_clip = ui.clip_rect();
         ui.set_clip_rect(clip);
         let shifted = rect.translate(vec2(0.0, shift));
-        drawn.look = widgets::row_look(ui, self.app, &track_row, shifted, &drawn.response);
+        drawn.look = widgets::row_look(ui, self.app, &track_row, shifted, &drawn.response, None);
         // The table's style paints the picked and hovered rows
         // (SongTableStyle); a row reached with the keyboard keeps the hover
         // wash the song lists give it, which the table does not know of.
@@ -1588,11 +1591,15 @@ impl SongRows<'_, '_> {
 
 impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
     fn row_count(&self) -> usize {
-        self.view.disc_rows.map_or(self.view.rows, <[DiscTableRow]>::len)
+        self.view
+            .disc_rows
+            .map_or(self.view.rows, <[DiscTableRow]>::len)
     }
 
     fn row_key(&self, row: usize) -> u64 {
-        self.view.track_at(row).map_or_else(|| u64::MAX - row as u64, |row| self.view.key(row))
+        self.view
+            .track_at(row)
+            .map_or_else(|| u64::MAX - row as u64, |row| self.view.key(row))
     }
 
     fn row_label(&self, row: usize) -> Option<String> {
@@ -1602,6 +1609,10 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
     }
 
     /// A song row is a button that plays its song.
+    fn row_enabled(&self, row: usize) -> bool {
+        self.view.track_at(row).is_some()
+    }
+
     fn row_role(&self, row: usize) -> egui::Role {
         if self.view.track_at(row).is_some() {
             egui::Role::Button
@@ -1613,14 +1624,17 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
     /// A song that cannot play reads disabled to screen readers, and its
     /// row stays as usable as any other: picked, dragged, its menu opened.
     fn row_reads_disabled(&self, row: usize) -> bool {
-        self.view.track_at(row)
+        self.view
+            .track_at(row)
             .and_then(self.view.item_index)
             .is_some_and(|index| !self.app.row_playable(&self.view.table.items[index].0))
     }
 
     /// The table senses the row; its first cell reads the response.
     fn row_response(&mut self, row: usize, response: &egui::Response) {
-        let Some(row) = self.view.track_at(row) else { return; };
+        let Some(row) = self.view.track_at(row) else {
+            return;
+        };
         if self.pending_focus == Some(row) {
             response.request_focus();
             self.pending_focus = None;
@@ -1647,12 +1661,16 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
 
     /// App keeps the pick; the table shows it (`Table::app_selection`).
     fn is_selected(&self, row: usize) -> bool {
-        self.view.track_at(row).is_some_and(|row| self.view.picked.contains(&row))
+        self.view
+            .track_at(row)
+            .is_some_and(|row| self.view.picked.contains(&row))
     }
 
     fn is_current(&self, row: usize) -> bool {
         let view = self.view;
-        let Some(row) = view.track_at(row) else { return false; };
+        let Some(row) = view.track_at(row) else {
+            return false;
+        };
         let Some(index) = (view.item_index)(row) else {
             return false;
         };
@@ -1783,7 +1801,11 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
             self.begin_row(ui, cell.row, cell.rect.y_range());
         }
         let view = self.view;
-        let Some(drawn) = self.drawn.last().filter(|drawn| Some(drawn.row) == view.track_at(cell.row)) else {
+        let Some(drawn) = self
+            .drawn
+            .last()
+            .filter(|drawn| Some(drawn.row) == view.track_at(cell.row))
+        else {
             // A placeholder row, drawn across the row by its first cell.
             return;
         };
@@ -1815,7 +1837,15 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
                 let added_shown = view
                     .added_column
                     .is_some_and(|column| cell.is_shown(column));
-                widgets::title_cell(ui, cell.id, app, &track_row, &look, trimmed, !added_shown);
+                widgets::title_cell(
+                    ui,
+                    cell.id,
+                    app,
+                    &track_row,
+                    &look,
+                    trimmed,
+                    widgets::TitleCellContent::InlineDate(!added_shown),
+                );
             }
             column::ALBUM => widgets::album_cell(ui, cell.id, app, &track_row, &look, trimmed),
             column::ADDED_BY => widgets::added_by_cell(ui, &palette, &track_row, trimmed),
@@ -2163,6 +2193,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
                 &drawn.look,
                 &drawn.response,
                 drawn.control,
+                None,
             ) {
                 pick = Some((drawn.row, asked));
             }
@@ -2183,7 +2214,10 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
             // next frame builds it and it takes the focus (`row_response`).
             ui.data_mut(|data| data.insert_temp(pending_focus_id, next));
             if let Some(shown) = &table_shown {
-                let display = disc_rows.as_ref().and_then(|rows| rows.iter().position(|entry| *entry == DiscTableRow::Track(next)));
+                let display = disc_rows.as_ref().and_then(|rows| {
+                    rows.iter()
+                        .position(|entry| *entry == DiscTableRow::Track(next))
+                });
                 shown.scroll_to_row(ui, display.unwrap_or(next), None);
             }
         }
@@ -4624,11 +4658,7 @@ fn jellyfin_download_progress(app: &mut App, ui: &mut egui::Ui) {
             };
             painter.rect_filled(Rect::from_center_size(center, Vec2::splat(6.0)), 1.0, tint);
             response.widget_info(|| {
-                egui::WidgetInfo::labeled(
-                    egui::WidgetType::Button,
-                    ui.is_enabled(),
-                    cancel.as_ref(),
-                )
+                egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), cancel.as_ref())
             });
             theme::focus_ring(ui, &response);
             if response.on_hover_text(cancel.as_ref()).clicked() {

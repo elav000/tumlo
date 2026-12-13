@@ -429,59 +429,75 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
             if let Some((_, offset)) = app.restore_scroll.take().filter(|(at, _)| *at == page_key) {
                 area = area.vertical_scroll_offset(offset);
             }
-            let scroll = crate::autoscroll::show(ui, ("page", &page_key), area, egui::Vec2b::new(false, true), |ui| {
-                Frame::new()
-                    .inner_margin(Margin {
-                        left: widgets::PAGE_PADDING as i8,
-                        right: widgets::PAGE_PADDING as i8,
-                        top: 4,
-                        bottom: 48,
-                    })
-                    .show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        if !matches!(route, CentralPage::Spotify(_))
-                            && let Some(error) = app.jellyfin_player.snapshot().error
-                        {
-                            widgets::error_row(ui, app, &error, None);
-                        }
-                        match route {
-                            CentralPage::CombinedHome => home::combined(app, ui),
-                            CentralPage::CombinedSearch => search::combined(app, ui),
-                            CentralPage::Search(provider) => {
-                                search::show_for_provider(app, ui, provider)
+            let scroll = crate::autoscroll::show(
+                ui,
+                ("page", &page_key),
+                area,
+                egui::Vec2b::new(false, true),
+                |ui| {
+                    Frame::new()
+                        .inner_margin(Margin {
+                            left: widgets::PAGE_PADDING as i8,
+                            right: widgets::PAGE_PADDING as i8,
+                            top: 4,
+                            bottom: 48,
+                        })
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            if !matches!(route, CentralPage::Spotify(_))
+                                && let Some(error) = app.jellyfin_player.snapshot().error
+                            {
+                                widgets::error_row(ui, app, &error, None);
                             }
-                            CentralPage::Settings => settings::show(app, ui),
-                            CentralPage::Collection => collection::provider(app, ui),
-                            CentralPage::Offline => collection::offline_library(app, ui),
-                            CentralPage::Spotify(Page::Home) => home::show(app, ui),
-                            CentralPage::Spotify(Page::TopSongs) => collection::top_songs(app, ui),
-                            CentralPage::Spotify(Page::NewReleases) => new_releases::page(app, ui),
-                            CentralPage::Spotify(Page::LikedSongs) => collection::liked(app, ui),
-                            CentralPage::Spotify(
-                                page @ (Page::Albums
-                                | Page::Artists
-                                | Page::Podcasts
-                                | Page::Episodes),
-                            ) => library::show(app, ui, page),
-                            CentralPage::Spotify(Page::Playlist(id)) => {
-                                collection::playlist(app, ui, &id)
+                            match route {
+                                CentralPage::CombinedHome => home::combined(app, ui),
+                                CentralPage::CombinedSearch => search::combined(app, ui),
+                                CentralPage::Search(provider) => {
+                                    search::show_for_provider(app, ui, provider)
+                                }
+                                CentralPage::Settings => settings::show(app, ui),
+                                CentralPage::Collection => collection::provider(app, ui),
+                                CentralPage::Offline => collection::offline_library(app, ui),
+                                CentralPage::Spotify(Page::Home) => home::show(app, ui),
+                                CentralPage::Spotify(Page::TopSongs) => {
+                                    collection::top_songs(app, ui)
+                                }
+                                CentralPage::Spotify(Page::NewReleases) => {
+                                    new_releases::page(app, ui)
+                                }
+                                CentralPage::Spotify(Page::LikedSongs) => {
+                                    collection::liked(app, ui)
+                                }
+                                CentralPage::Spotify(
+                                    page @ (Page::Albums
+                                    | Page::Artists
+                                    | Page::Podcasts
+                                    | Page::Episodes),
+                                ) => library::show(app, ui, page),
+                                CentralPage::Spotify(Page::Playlist(id)) => {
+                                    collection::playlist(app, ui, &id)
+                                }
+                                CentralPage::Spotify(Page::Album(id)) => {
+                                    collection::album(app, ui, &id)
+                                }
+                                CentralPage::Spotify(Page::Artist(id)) => {
+                                    artist::show(app, ui, &id)
+                                }
+                                CentralPage::Spotify(Page::Show(id)) => show::show(app, ui, &id),
+                                CentralPage::Spotify(Page::Radio(seed)) => {
+                                    radio::radio(app, ui, &seed)
+                                }
+                                CentralPage::Spotify(Page::Queue) => queue::page(app, ui),
+                                CentralPage::Spotify(Page::Search | Page::Settings) => {
+                                    unreachable!("shared pages have provider-owned routes")
+                                }
                             }
-                            CentralPage::Spotify(Page::Album(id)) => {
-                                collection::album(app, ui, &id)
-                            }
-                            CentralPage::Spotify(Page::Artist(id)) => artist::show(app, ui, &id),
-                            CentralPage::Spotify(Page::Show(id)) => show::show(app, ui, &id),
-                            CentralPage::Spotify(Page::Radio(seed)) => radio::radio(app, ui, &seed),
-                            CentralPage::Spotify(Page::Queue) => queue::page(app, ui),
-                            CentralPage::Spotify(Page::Search | Page::Settings) => {
-                                unreachable!("shared pages have provider-owned routes")
-                            }
-                        }
-                    });
-                if app.dialog.is_none() && !app.show_devices {
-                    keys::scroll_page(ui);
-                }
-            });
+                        });
+                    if app.dialog.is_none() && !app.show_devices {
+                        keys::scroll_page(ui);
+                    }
+                },
+            );
             app.page_scroll = Some((page_key, scroll.state.clamped_offset().y));
             ui.ctx()
                 .data_mut(|data| data.insert_temp(scrolled_id, scroll.state.clamped_offset().y));

@@ -307,7 +307,10 @@ fn route(
             let name = format!("spotifast-v{version}-x86_64.flatpak");
             Some(Route::FlatpakBundle {
                 command: format!("flatpak install --user {}", saved(&name)),
-                download: format!("{DOWNLOADS}/v{version}/{name}"),
+                download: format!(
+                    "https://github.com/{}/releases/download/v{version}/{name}",
+                    CONFIG.repository
+                ),
             })
         }
         // Flatpak would only find the installed version again.

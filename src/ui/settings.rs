@@ -735,7 +735,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             Layout::left_to_right(Align::Center),
                             |ui| {
                                 let nickname_id =
-                                    egui::Id::new(("jellyfin-server-nickname", &source.id));
+                                    egui::Id::unique(("jellyfin-server-nickname", &source.id));
                                 let mut nickname = ui.data(|data| {
                                     data.get_temp::<String>(nickname_id)
                                         .unwrap_or_else(|| source.nickname.clone())

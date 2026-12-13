@@ -432,15 +432,14 @@ fn sort_menu(
                 continue;
             }
             if ui
-                .add(fastframe_ui::MenuItem::new(label.as_ref()).checked(*sort == selected))
+                .add(fastframe_ui::MenuItem::new(&**label).checked(*sort == selected))
                 .clicked()
             {
-                app.actions
-                    .push(if supported.is_some() {
-                        Action::ProviderLibrary(crate::provider::LibraryAction::Sort(*sort))
-                    } else {
-                        Action::SetLibrarySort { shelf, sort: *sort }
-                    });
+                app.actions.push(if supported.is_some() {
+                    Action::ProviderLibrary(crate::provider::LibraryAction::Sort(*sort))
+                } else {
+                    Action::SetLibrarySort { shelf, sort: *sort }
+                });
             }
         }
     });
@@ -471,53 +470,36 @@ fn source_menu(
         .corner_radius(12)
         .min_size(vec2(0.0, 28.0)),
     );
-    egui::Popup::menu(&response)
-        .frame(super::widgets::menu_frame(&app.palette))
-        .show(|ui| {
-            let width = sources
-                .iter()
-                .map(|source| {
-                    ui.painter()
-                        .layout_no_wrap(
-                            source.label.clone(),
-                            theme::regular(13.5),
-                            app.palette.text,
-                        )
-                        .size()
-                        .x
-                })
-                .fold(140.0_f32, f32::max)
-                + 72.0;
-            ui.set_width(width.min(ui.ctx().content_rect().width() - 24.0));
+    fastframe_ui::Menu::new().show(&response, |ui| {
+        if super::widgets::menu_item_selected(
+            ui,
+            &app.palette,
+            Icon::Library,
+            &all_sources,
+            selected.is_none(),
+        ) {
+            app.actions.push(Action::ProviderLibrary(
+                crate::provider::LibraryAction::Source(None),
+            ));
+        }
+        for source in sources {
+            let icon = match source.stamp.provider() {
+                crate::provider::Provider::Spotify => Icon::Spotify,
+                crate::provider::Provider::Jellyfin => Icon::Jellyfin,
+            };
             if super::widgets::menu_item_selected(
                 ui,
                 &app.palette,
-                Icon::Library,
-                &all_sources,
-                selected.is_none(),
+                icon,
+                &source.label,
+                selected == Some(&source.stamp),
             ) {
                 app.actions.push(Action::ProviderLibrary(
-                    crate::provider::LibraryAction::Source(None),
+                    crate::provider::LibraryAction::Source(Some(source.stamp.clone())),
                 ));
             }
-            for source in sources {
-                let icon = match source.stamp.provider() {
-                    crate::provider::Provider::Spotify => Icon::Spotify,
-                    crate::provider::Provider::Jellyfin => Icon::Jellyfin,
-                };
-                if super::widgets::menu_item_selected(
-                    ui,
-                    &app.palette,
-                    icon,
-                    &source.label,
-                    selected == Some(&source.stamp),
-                ) {
-                    app.actions.push(Action::ProviderLibrary(
-                        crate::provider::LibraryAction::Source(Some(source.stamp.clone())),
-                    ));
-                }
-            }
-        });
+        }
+    });
 }
 
 fn saved_time(value: Option<&str>) -> Option<i64> {
@@ -2070,8 +2052,12 @@ fn library_grid(
                 ui.scope_builder(
                     egui::UiBuilder::new().scope_id(grid_id.with(entry_id)),
                     |ui| {
-                        let active = entry.folder.is_none()
-                            && entry.provider.as_ref().map_or(entry.page.as_ref() == Some(&current_page), |provider| provider.selected);
+                        let active =
+                            entry.folder.is_none()
+                                && entry.provider.as_ref().map_or(
+                                    entry.page.as_ref() == Some(&current_page),
+                                    |provider| provider.selected,
+                                );
                         let playing_here =
                             entry_is_playing_context(entry, playing_context.as_deref());
                         let playing = context_playing && playing_here;
@@ -2255,34 +2241,32 @@ fn library_grid(
 
 fn entry_menu(app: &mut App, response: &egui::Response, entry: &Entry, custom_order: bool) {
     if let Some(provider) = &entry.provider {
-        egui::Popup::context_menu(response)
-            .frame(super::widgets::menu_frame(&app.palette))
-            .show(|ui| {
-                if let Some(action) = &provider.play
-                    && super::widgets::menu_item(
-                        ui,
-                        &app.palette,
-                        Some(Icon::Play),
-                        &gettext(app.locale, "Play"),
-                    )
-                {
-                    app.actions.push(action.clone());
-                }
-                if super::widgets::menu_item(
+        fastframe_ui::Menu::new().show_context(response, |ui| {
+            if let Some(action) = &provider.play
+                && super::widgets::menu_item(
                     ui,
                     &app.palette,
-                    Some(Icon::Music),
-                    &gettext(app.locale, "Open"),
-                ) {
-                    app.actions.push(provider.open.clone());
+                    Some(Icon::Play),
+                    &gettext(app.locale, "Play"),
+                )
+            {
+                app.actions.push(action.clone());
+            }
+            if super::widgets::menu_item(
+                ui,
+                &app.palette,
+                Some(Icon::Music),
+                &gettext(app.locale, "Open"),
+            ) {
+                app.actions.push(provider.open.clone());
+            }
+            for (label, action) in &provider.menu {
+                if super::widgets::menu_item(ui, &app.palette, None, label) {
+                    app.actions.push(action.clone());
                 }
-                for (label, action) in &provider.menu {
-                    if super::widgets::menu_item(ui, &app.palette, None, label) {
-                        app.actions.push(action.clone());
-                    }
-                }
-                pin_menu(app, ui, entry.ordering_key());
-            });
+            }
+            pin_menu(app, ui, entry.ordering_key());
+        });
         return;
     }
     if !entry.uri.is_empty() {

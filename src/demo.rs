@@ -4837,7 +4837,7 @@ mod tests {
             ("About", vec!["Check for updates"]),
         ] {
             ctx.data_mut(|data| {
-                data.insert_temp(egui::Id::new("settings-filter"), query.to_owned());
+                data.insert_temp(egui::Id::unique("settings-filter"), query.to_owned());
             });
             accessible_frame(&ctx, &mut app, vec![]);
             let tree = accessible_frame(&ctx, &mut app, vec![]);
@@ -15261,6 +15261,52 @@ mod tests {
     }
 
     #[test]
+    fn jellyfin_sidebar_paints_album_artwork() {
+        let (ctx, mut app) = accessible_app("jellyfin-sidebar-artwork");
+        app.jellyfin.demo("jellyfin-multi-disc");
+        app.user = None;
+        seed_jellyfin_artwork(&app);
+        let expected = app.jellyfin.catalog.items.len();
+        assert!(expected > 0, "the demo library holds albums");
+
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let mut frame = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1200.0, 820.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.frame_ui(ui),
+            );
+            frame.textures_delta.clear();
+            let covers = frame
+                .shapes
+                .iter()
+                .filter(|clipped| {
+                    matches!(&clipped.shape, egui::epaint::Shape::Rect(shape)
+                    if shape.brush.is_some()
+                        && shape.rect.width() == 44.0
+                        && shape.rect.height() == 44.0
+                        && shape.rect.right() < app.settings.sidebar_width
+                        && clipped.clip_rect.contains_rect(shape.rect))
+                })
+                .count();
+            if covers == expected {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "painted {covers} of {expected} sidebar covers"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn jellyfin_uses_full_library_rows_search_sort_and_grid_without_spotify_actions() {
         use crate::provider::LibraryAction;
         use egui::accesskit::{Action as AccessibleAction, Role};
@@ -15594,6 +15640,40 @@ mod tests {
                 .iter()
                 .any(|(label, _)| Some(label) == item.name.as_ref())
         );
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn spotify_album_table_keeps_headings_between_their_track_rows() {
+        let (ctx, mut app) = accessible_app("spotify-multi-disc-table");
+        let page = Page::Album("alb0".into());
+        app.open(page.clone());
+        let tracks = &mut app.album_pages.get_mut("alb0").unwrap().tracks;
+        tracks.items.truncate(2);
+        tracks.total = Some(2);
+        tracks.next_offset = None;
+        for (index, track) in tracks.items.iter_mut().enumerate() {
+            track.name = ["Opening Track", "Next Disc Track"][index].into();
+            track.disc_number = Some(index as u32 + 1);
+            track.track_number = Some(1);
+        }
+        tracks.revision += 1;
+
+        let view = |app: &mut App, ui: &mut egui::Ui| crate::ui::collection::album(app, ui, "alb0");
+        view_frame(&ctx, &mut app, vec![], view);
+        let painted = view_frame(&ctx, &mut app, vec![], view);
+        let top = |label| {
+            painted
+                .iter()
+                .find(|(text, _)| text == label)
+                .unwrap()
+                .1
+                .top()
+        };
+        assert!(top("Disc 1") < top("Opening Track"));
+        assert!(top("Opening Track") < top("Disc 2"));
+        assert!(top("Disc 2") < top("Next Disc Track"));
+        assert_eq!(app.page(), &page);
         app.backend.shutdown();
     }
 

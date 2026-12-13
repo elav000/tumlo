@@ -28054,11 +28054,8 @@ mod tests {
         app.on_soloist(crate::soloist::Update::KeyNotKept);
         let toast = app.toasts.last().expect("a notice");
         assert_eq!(toast.kind, ToastKind::Error);
-        assert!(
-            toast.message.contains("until Spotifast quits"),
-            "{}",
-            toast.message
-        );
+        let expected = format!("until {} quits", crate::brand::PRODUCT_NAME);
+        assert!(toast.message.contains(&expected), "{}", toast.message);
     }
 
     #[test]

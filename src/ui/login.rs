@@ -710,9 +710,8 @@ fn big_button_painted(ui: &mut egui::Ui, app: &App, label: &str, readable: bool)
     ui.horizontal(|ui| {
         ui.add_space((ui.available_width() - size.x).max(0.0) / 2.0);
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label)
-        });
+        response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
         let fill = if muted {
             palette.surface_active
         } else if !ui.is_enabled() {

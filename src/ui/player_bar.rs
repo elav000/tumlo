@@ -756,10 +756,20 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
 
     let shuffle_color = if shuffle { palette.accent } else { dim };
     let id = transport_id(ui, "shuffle");
+    let shuffle_rect = slot(widths[0]);
+    let shuffle_enabled = app.active_provider_can_shuffle();
+    let mut disabled_shuffle;
+    let shuffle_ui = if shuffle_enabled {
+        &*ui
+    } else {
+        disabled_shuffle = centered(ui, shuffle_rect);
+        disabled_shuffle.disable();
+        &disabled_shuffle
+    };
     let shuffle_button = theme::icon_button_in_cell(
-        ui,
+        shuffle_ui,
         id,
-        slot(widths[0]),
+        shuffle_rect,
         Icon::Shuffle,
         17.0,
         shuffle_color,
@@ -774,12 +784,12 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
     shuffle_button.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::Role::CheckBox,
-            ui.is_enabled(),
+            shuffle_ui.is_enabled(),
             shuffle,
             gettext(app.locale, "Shuffle"),
         )
     });
-    if shuffle_button.clicked() && app.active_provider_can_shuffle() {
+    if shuffle_button.clicked() {
         app.actions.push(Action::ToggleShuffle);
     }
 
@@ -812,11 +822,11 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
         );
         if playing {
             let pause = ui
-                .interact(disc, ui.id().with("buffering-pause"), Sense::click())
+                .interact(disc, ui.scope_id().with("buffering-pause"), Sense::click())
                 .on_hover_text(gettext(app.locale, "Pause"));
             pause.widget_info(|| {
                 egui::WidgetInfo::labeled(
-                    egui::WidgetType::Button,
+                    egui::Role::Button,
                     ui.is_enabled(),
                     gettext(app.locale, "Pause"),
                 )
@@ -885,10 +895,20 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
         ),
     };
     let id = transport_id(ui, "repeat");
+    let repeat_rect = slot(widths[4]);
+    let mut disabled_repeat;
+    let repeat_ui =
+        if now.is_none_or(|now| now.stamp.provider() == crate::provider::Provider::Spotify) {
+            &*ui
+        } else {
+            disabled_repeat = centered(ui, repeat_rect);
+            disabled_repeat.disable();
+            &disabled_repeat
+        };
     if theme::icon_button_in_cell(
-        ui,
+        repeat_ui,
         id,
-        slot(widths[4]),
+        repeat_rect,
         repeat_icon,
         17.0,
         repeat_color,
@@ -901,7 +921,6 @@ fn transport(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, region:
         &tooltip,
     )
     .clicked()
-        && now.is_none_or(|now| now.stamp.provider() == crate::provider::Provider::Spotify)
     {
         app.actions.push(Action::CycleRepeat);
     }
@@ -1095,7 +1114,10 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
         &label,
     );
     ui.ctx().data_mut(|data| {
-        data.insert_temp(egui::Id::unique(super::devices::BUTTON_RECT_ID), devices.rect)
+        data.insert_temp(
+            egui::Id::unique(super::devices::BUTTON_RECT_ID),
+            devices.rect,
+        )
     });
     if devices.clicked() {
         app.actions.push(Action::ToggleDevicesPopup);

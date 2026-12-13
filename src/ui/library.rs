@@ -308,10 +308,9 @@ pub fn item_card(
         app.actions.push(item.open.clone());
     }
     if !item.menu.is_empty() {
-        egui::Popup::context_menu(&card.response)
+        fastframe_ui::Menu::new()
             .id(ui.make_persistent_id(("provider-catalog-menu", item.reference.uri())))
-            .frame(widgets::menu_frame(&app.palette))
-            .show(|ui| {
+            .show_context(&card.response, |ui| {
                 for (label, action) in &item.menu {
                     if widgets::menu_item(ui, &app.palette, None, label) {
                         app.actions.push(action.clone());
