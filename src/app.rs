@@ -16311,6 +16311,31 @@ impl App {
 }
 
 impl App {
+    fn apply_jellyfin_remote(&mut self, ctx: &egui::Context) {
+        use crate::jellyfin::remote::Command;
+
+        for command in std::mem::take(&mut self.jellyfin.remote_commands) {
+            let playback = self.jellyfin_player.snapshot();
+            if playback.finished
+                || !self.jellyfin_player.controls_output()
+                || !self
+                    .jellyfin
+                    .owns_remote_playback(playback.source_id.as_deref())
+            {
+                break;
+            }
+            let action = match command {
+                Command::PlayPause => Action::TogglePlay,
+                Command::Pause if playback.playing => Action::TogglePlay,
+                Command::Unpause if !playback.playing => Action::TogglePlay,
+                Command::Next => Action::Next,
+                Command::Previous => Action::Previous,
+                Command::Pause | Command::Unpause => continue,
+            };
+            self.apply(action, ctx);
+        }
+    }
+
     /// Runs background work with or without a main window.
     pub fn background_frame(&mut self, ctx: &egui::Context) {
         if self.autoscroll.cancel_if_unfocused(ctx) {
@@ -16339,6 +16364,7 @@ impl App {
             self.sync_milkdrop_pane(ctx);
         }
         self.apply_actions(ctx);
+        self.apply_jellyfin_remote(ctx);
         self.sync_media_controls(ctx);
         self.sync_window_title(ctx);
         self.remember_geometry(ctx);
@@ -22416,6 +22442,43 @@ mod tests {
         );
         assert_eq!(app.jellyfin.provider, Provider::Spotify);
         assert_eq!(app.page(), &Page::Artist("spotify-id".into()));
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn jellyfin_remote_commands_follow_only_the_owning_account() {
+        use crate::jellyfin::{browser::BrowserAction, remote::Command};
+
+        let mut app = headless_app();
+        let ctx = egui::Context::default();
+        app.jellyfin.demo("jellyfin-tracks");
+        app.apply_jellyfin_action(BrowserAction::Play("track0".into()));
+        app.jellyfin_player.demo_ready(0, true);
+        let snapshot = app.jellyfin_player.snapshot();
+        assert!(snapshot.playing);
+        app.jellyfin
+            .report_playback(&snapshot, true, &app.applied_proxy);
+
+        app.jellyfin
+            .remote_commands
+            .extend([Command::Pause, Command::Pause]);
+        app.apply_jellyfin_remote(&ctx);
+        assert!(!app.jellyfin_player.snapshot().playing);
+        app.jellyfin.remote_commands.push(Command::Unpause);
+        app.apply_jellyfin_remote(&ctx);
+        assert!(app.jellyfin_player.snapshot().playing);
+        app.jellyfin.remote_commands.push(Command::Next);
+        app.apply_jellyfin_remote(&ctx);
+        let next = app.jellyfin_player.snapshot().item.unwrap().id;
+        assert_ne!(next, snapshot.item.unwrap().id);
+
+        app.jellyfin.source.as_mut().unwrap().user_id = "another-user".into();
+        app.jellyfin
+            .remote_commands
+            .extend([Command::PlayPause, Command::Previous]);
+        app.apply_jellyfin_remote(&ctx);
+        assert!(app.jellyfin_player.snapshot().playing);
+        assert_eq!(app.jellyfin_player.snapshot().item.unwrap().id, next);
         app.backend.shutdown();
     }
 

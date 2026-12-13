@@ -936,6 +936,16 @@ and uses only local audio for that context. Ordinary Jellyfin playback opens
 a completed local file first and can fall back to streaming if the file is
 missing or unreadable. The stream range cache has a separate budget.
 
+### Jellyfin remote playback
+
+Tumlo registers remote playback support over Jellyfin's existing authenticated
+session while it owns music playback. A WebSocket stays open through pauses and
+track changes and reconnects if the network drops. It uses the same saved server,
+credentials, proxy and TLS settings as playback reporting. Tumlo closes the
+connection when playback stops or transfers to a different account or provider.
+Play/Pause, Previous and Next use the same playback and queue actions as the
+player bar.
+
 ### Playback format badge
 
 The player bar reads stream details from the playback owner, independently of

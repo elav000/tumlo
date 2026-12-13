@@ -7,6 +7,10 @@ features, and setup instructions, see the
 
 See the [roadmap](ROADMAP.md) for the current status.
 
+While Tumlo plays Jellyfin music, other clients on the same server can send it
+Play/Pause, Previous, and Next through Jellyfin’s remote controls. This includes
+dashboards such as PeekBead.
+
 ## Build and install
 
 Tumlo does not publish binary releases. Update checks and automatic updates are
