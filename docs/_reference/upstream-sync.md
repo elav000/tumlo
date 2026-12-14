@@ -37,3 +37,22 @@ Run the contribution checks, provider queue/mini-player regressions and visual
 smoke tests. The Nix package reads the combined lockfile directly, so dependency
 updates need no separate vendor hash. Verify `nix build .#default` locally or in
 CI. Install a verified Mac milestone without interrupting a running app.
+
+## Weekly rehearsal
+
+The **Upstream sync rehearsal** workflow runs on Sundays at 9:17 a.m.
+Pacific. It can also run on demand from the fork's Actions tab. The run
+summary records both commit SHAs and the ahead/behind counts. When the fork is
+current, the run ends after the comparison.
+
+When upstream has advanced, the workflow rebases a disposable checkout. A
+stopped rebase reports the unmerged paths in the summary and the stopped commit
+in the job log. A clean rebase runs formatting and the Linux test suites at the
+candidate SHA. The resulting `tumlo-upstream-candidate` artifact contains a Git
+bundle based on the recorded Tumlo SHA and is available for seven days.
+
+In a checkout that has the recorded Tumlo commit, run `git bundle verify`
+on the downloaded bundle, then `git fetch <bundle> refs/heads/tumlo-upstream-candidate`
+to fetch the tested commit for inspection. Review the incoming changes and use
+the full sync procedure above for final verification and approval. The Actions
+run summary is the delivery location for rehearsal results.

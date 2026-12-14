@@ -1,0 +1,126 @@
+name: Upstream sync rehearsal
+
+on:
+  schedule:
+    - cron: '17 9 * * 0'
+      timezone: America/Los_Angeles
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: upstream-sync-rehearsal
+  cancel-in-progress: false
+
+jobs:
+  rehearse:
+    if: github.repository == 'elav000/tumlo' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CMAKE_GENERATOR: Ninja
+      CARGO_TERM_COLOR: never
+    steps:
+      - name: Compare upstream with Tumlo
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          compare=$(gh api "repos/crmne/spotifast/compare/main...elav000:$GITHUB_SHA?per_page=1")
+          upstream=$(jq -er '.base_commit.sha | select(test("^[a-f0-9]{40}$"))' <<< "$compare")
+          ahead=$(jq -er '.ahead_by | select(type == "number" and . >= 0)' <<< "$compare")
+          behind=$(jq -er '.behind_by | select(type == "number" and . >= 0)' <<< "$compare")
+          {
+            printf '### Upstream comparison\n\n'
+            printf 'Tumlo `%s` is **%s ahead, %s behind** upstream `%s`.\n\n' "$GITHUB_SHA" "$ahead" "$behind" "$upstream"
+            printf '[Compare commits](https://github.com/crmne/spotifast/compare/%s...elav000:%s)\n\n' "$upstream" "$GITHUB_SHA"
+            if [[ "$behind" == 0 ]]; then
+              printf 'Tumlo is current with upstream.\n'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          printf 'upstream=%s\nbehind=%s\n' "$upstream" "$behind" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        if: steps.compare.outputs.behind != '0'
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Rebase the fork commits in the runner
+        id: rebase
+        if: steps.compare.outputs.behind != '0'
+        env:
+          UPSTREAM_SHA: ${{ steps.compare.outputs.upstream }}
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          git fetch --no-tags https://github.com/crmne/spotifast.git "$UPSTREAM_SHA"
+          fork_base=$(git merge-base "$GITHUB_SHA" "$UPSTREAM_SHA")
+          if ! git rebase --no-rebase-merges --no-update-refs --onto "$UPSTREAM_SHA" "$fork_base"; then
+            {
+              printf '### Rebase stopped\n\n'
+              printf 'See the rebase step log for the stopped commit and Git error. Unmerged paths:\n\n'
+              printf '%s\n' '```text'
+              git diff --name-only --diff-filter=U
+              printf '%s\n' '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          candidate=$(git rev-parse HEAD)
+          git merge-base --is-ancestor "$UPSTREAM_SHA" "$candidate"
+          if [[ $(git rev-list --count --merges "$GITHUB_SHA..$candidate") != 0 ]]; then
+            echo '::error::The candidate adds merge commits.'
+            exit 1
+          fi
+          printf '\n### Candidate\n\nRebased commit `%s`.\n' "$candidate" >> "$GITHUB_STEP_SUMMARY"
+          printf 'candidate=%s\n' "$candidate" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.rebase.outputs.candidate != ''
+      - name: Install Linux build dependencies
+        if: steps.rebase.outputs.candidate != ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libxkbcommon-dev \
+            libwayland-dev libgl1-mesa-dev cmake libclang-dev
+      - uses: jdx/mr-boxington-action@v1
+        if: steps.rebase.outputs.candidate != ''
+        with:
+          cache-generation: test-v1
+
+      - name: Run the Linux CI tests on the candidate
+        if: steps.rebase.outputs.candidate != ''
+        env:
+          CANDIDATE_SHA: ${{ steps.rebase.outputs.candidate }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          cargo fmt --all --check
+          mbx test --locked --all-targets
+          mbx test --locked --all-targets --all-features | tee "$RUNNER_TEMP/upstream-sync-tests.log"
+          grep -Fx 'test demo::tests::jellyfin_sidebar_paints_album_artwork ... ok' "$RUNNER_TEMP/upstream-sync-tests.log"
+          mbx test --locked --all-features --doc
+          printf '\nLinux formatting and test suites passed on `%s`.\n' "$CANDIDATE_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Package the tested commit
+        if: steps.rebase.outputs.candidate != ''
+        env:
+          CANDIDATE_SHA: ${{ steps.rebase.outputs.candidate }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          git branch tumlo-upstream-candidate "$CANDIDATE_SHA"
+          git bundle create "$RUNNER_TEMP/tumlo-upstream-candidate.bundle" \
+            refs/heads/tumlo-upstream-candidate "^$GITHUB_SHA"
+          git bundle verify "$RUNNER_TEMP/tumlo-upstream-candidate.bundle"
+      - uses: actions/upload-artifact@v7
+        if: steps.rebase.outputs.candidate != ''
+        with:
+          name: tumlo-upstream-candidate
+          path: ${{ runner.temp }}/tumlo-upstream-candidate.bundle
+          if-no-files-found: error
+          retention-days: 7
