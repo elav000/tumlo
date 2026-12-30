@@ -252,6 +252,11 @@ class ReviewMediaTest(unittest.TestCase):
 
 
 class CiScopeTest(unittest.TestCase):
+    def test_candidate_scope(self):
+        ref = 'refs/heads/sync-candidate/test'
+        self.assertEqual(ci_scope.scope('push', ['README.md'], set(), ref), (True, ci_scope.EVERYTHING))
+        self.assertEqual(ci_scope.scope('push', ['README.md'], set(), 'refs/heads/main'), (False, [ci_scope.LINUX]))
+
     def test_a_pull_request_tests_on_linux_and_windows(self):
         self.assertEqual(ci_scope.scope("pull_request", ["src/player.rs"], set()), (True, ci_scope.PULL_REQUEST))
 

@@ -34,11 +34,13 @@ def matches(path, globs):
     return any(fnmatch.fnmatch(path, glob) for glob in globs)
 
 
-def scope(event, paths, labels):
+def scope(event, paths, labels, ref=''):
     """Whether the Rust code needs checking, and the systems to test on.
 
     `paths` is None when the change could not be read, which runs everything.
     """
+    if event == 'push' and ref.startswith('refs/heads/sync-candidate/'):
+        return True, EVERYTHING
     if paths and all(matches(path, NO_BUILD) and not matches(path, FULL) for path in paths):
         return False, [LINUX]
     if event != "pull_request" or paths is None or LABEL in labels:
@@ -80,7 +82,7 @@ def main():
     labels = set()
     if args.event == "pull_request":
         labels = set(api(f"repos/{args.repo}/issues/{args.pr}/labels", ".[].name"))
-    code, platforms = scope(args.event, changed(args), labels)
+    code, platforms = scope(args.event, changed(args), labels, os.environ.get('GITHUB_REF', ''))
     print(f"Rust checks: {code}. Test systems: {', '.join(platforms)}.")
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:
         out.write(f"code={json.dumps(code)}\nplatforms={json.dumps(platforms)}\n")

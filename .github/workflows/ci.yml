@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'sync-candidate/*']
   pull_request:
   merge_group:
   workflow_dispatch:
@@ -31,6 +31,16 @@ jobs:
       pull-requests: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: ${{ github.event_name == 'pull_request' }}
+      - name: Candidate settings against the original fork tip
+        if: startsWith(github.ref, 'refs/heads/sync-candidate/')
+        shell: bash
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^sync-candidate/([0-9a-f]{40})-[0-9a-f]{40}-[012]-[0-9a-f]{16}$ ]] || exit 1
+          base=${BASH_REMATCH[1]}
+          git fetch --no-tags --depth=1 https://github.com/elav000/tumlo.git "$base"
+          python3 .github/scripts/check-new-settings.py --base "$base"
       - name: Dependency sources
         run: python3 .github/scripts/check-dependency-sources.py
       - name: No review evidence in the tree
@@ -73,6 +83,8 @@ jobs:
       platforms: ${{ steps.scope.outputs.platforms }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - id: scope
         env:
           GH_TOKEN: ${{ github.token }}
@@ -90,6 +102,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -142,6 +156,8 @@ jobs:
         os: ${{ fromJSON(needs.scope.outputs.platforms) }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - name: GUI build dependencies
         if: runner.os == 'Linux'
@@ -178,7 +194,19 @@ jobs:
       - name: Tests (default features)
         run: mbx test --locked --all-targets
       - name: Tests (all features)
+        if: runner.os != 'Linux' || !startsWith(github.ref, 'refs/heads/sync-candidate/')
         run: mbx test --locked --all-targets --all-features
+      - name: Candidate all-feature tests and provider smoke coverage
+        if: runner.os == 'Linux' && startsWith(github.ref, 'refs/heads/sync-candidate/')
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/provider-tests.log"
+          mbx test --locked --all-targets --all-features | tee "$log"
+          for test in every_surface_renders_headless jellyfin_sidebar_paints_album_artwork \
+            jellyfin_mini_player_stays_open_without_spotify_and_can_return_to_main \
+            jellyfin_queue_uses_shared_tabs_artwork_rows_and_playback_owned_history; do
+            grep -Fx "test demo::tests::$test ... ok" "$log"
+          done
       - name: Native credential store (dummy grants)
         if: runner.os == 'Windows' || runner.os == 'macOS'
         # Switching feature sets can relink the test binary on a cold runner.
@@ -289,6 +317,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: wimpysworld/nothing-but-nix@v12
       - uses: cachix/install-nix-action@v32
       - uses: nix-community/cache-nix-action@v7
