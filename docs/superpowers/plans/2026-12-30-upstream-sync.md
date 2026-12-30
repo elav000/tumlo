@@ -22,7 +22,7 @@ Sunday 09:17 America/Los_Angeles. Only write to elav000/tumlo. Never change main
 - [x] Verified a dedicated GitHub trial rule on `probe/sync-protected-target`. The original main rule remains in place.
 - [x] Scheduled Cloud trial 52848063233 replaced the protected target, preserved recovery and cleaned its lock. Removed the two disposable refs and trial rule. Only the identical-tree trial used Linux-only validation.
 - [x] Enabled production with all nine jobs required and scoped standing authorization.
-- [ ] Retire the rehearsal timer only after scheduling is confirmed.
+- [x] Confirmed the recurring Sunday 09:17 Pacific Cloud task and retired the GitHub timer. Manual rehearsal remains available.
 
 ## Review focus
 

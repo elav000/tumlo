@@ -6,9 +6,6 @@ Jellyfin also supports offline downloads and remote playback controls.
 
 ## Next steps
 
-- **Upstream sync:** The protected Cloud trial passed. Confirm the
-  [weekly schedule](docs/_reference/upstream-sync.md#weekly-prompt) before
-  retiring the GitHub rehearsal timer.
 - **Offline playback:** Check transcoding and interrupted downloads across
   Jellyfin versions. Restart Tumlo with networking disabled and verify playback
   and artwork. Store artwork with downloads only if the shared cache falls short.

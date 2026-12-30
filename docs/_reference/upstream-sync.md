@@ -46,8 +46,9 @@ The owner’s Codex Cloud task prepares a rebase. GitHub Actions tests it on a
 `sync-candidate/` branch. The task publishes the tested commit directly, not
 through a PR. Production publishing is enabled following the successful
 [protected trial](https://github.com/elav000/tumlo/actions/runs/52848063233).
-The owner schedules the task separately in the personal Tumlo Cloud conversation.
-The existing rehearsal stays in service until that schedule is confirmed.
+The owner's **Sync Tumlo with upstream** task runs every Sunday at 9:17 a.m.
+Pacific (`America/Los_Angeles`) in the Tumlo Codex Cloud conversation.
+Edit or pause it there. GitHub Actions does not schedule a second sync.
 
 ### One-time trial prompt
 
@@ -156,10 +157,10 @@ restart `prepare` or submit a second branch to bypass a timeout.
    recovery commit only with explicit owner approval and an exact lease on the
    published SHA. Never overwrite subsequent work.
 
-## Weekly rehearsal
+## Manual rehearsal
 
-The **Upstream sync rehearsal** workflow runs on Sundays at 9:17 a.m.
-Pacific. It can also run on demand from the fork's Actions tab. The run
+The **Upstream sync rehearsal** workflow runs only on demand from the fork's
+Actions tab. The run
 summary records both commit SHAs and the ahead/behind counts. When the fork is
 current, the run ends after the comparison.
 

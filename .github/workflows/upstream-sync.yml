@@ -1,9 +1,6 @@
 name: Upstream sync rehearsal
 
 on:
-  schedule:
-    - cron: '17 9 * * 0'
-      timezone: America/Los_Angeles
   workflow_dispatch:
 
 permissions:
