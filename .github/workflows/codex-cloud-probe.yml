@@ -1,0 +1,20 @@
+name: Codex Cloud mention probe
+
+on: workflow_dispatch
+
+permissions:
+  issues: write
+
+jobs:
+  probe:
+    if: github.repository == 'elav000/tumlo' && github.ref == 'refs/heads/main' && github.actor == 'elav000' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Ask for a read-only upstream status check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create --repo "$GITHUB_REPOSITORY" \
+            --title 'Codex Cloud connectivity test: upstream status' \
+            --body '@codex Please perform a read-only check of elav000/tumlo. Read docs/_reference/upstream-sync.md and report the documented upstream repository and baseline commit in a reply here. If you cannot reply here, include the findings in your task summary. Do not modify files, create branches, push commits, or open a pull request.'
