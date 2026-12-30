@@ -1,0 +1,20 @@
+name: Codex PR mention probe
+on:
+  push:
+    branches: [probe/codex-pr-mention]
+    paths: [.github/workflows/codex-pr-probe.yml]
+permissions:
+  pull-requests: write
+jobs:
+  comment:
+    if: github.repository == 'elav000/tumlo' && github.actor == 'elav000' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Request upstream status on draft PR 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/elav000/tumlo/issues/2/comments \
+            -f body='@codex Please inspect docs/_reference/upstream-sync.md and report the documented upstream repository and baseline commit. Do not modify anything.' \
+            --jq .html_url
