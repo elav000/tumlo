@@ -40,6 +40,73 @@ smoke tests. The Nix package reads the combined lockfile directly, so dependency
 updates need no separate vendor hash. Verify `nix build .#default` locally or in
 CI. Install a verified Mac milestone without interrupting a running app.
 
+## Reuse this setup in another repository
+
+**Start here with a coding agent.** Replace the bracketed values and paste this
+in the destination repository's conversation:
+
+> Use https://github.com/elav000/tumlo/blob/main/docs/_reference/upstream-sync.md#reuse-this-setup-in-another-repository as a worked example for [owner/fork] tracking [owner/upstream] on [branches]. Inspect this repository's contribution rules, history, protections, CI and product invariants first. Adapt the controller, tests, CI and runbook here, not in Tumlo. Start with production disabled. Identify any blockers and give me the one-time scheduled Cloud trial prompt. Do not assume Tumlo's authorization applies here, change main protection, publish to main or schedule recurring work.
+
+This pattern is for a fork whose owner accepts rewriting published fork commits
+onto a linear upstream. For a non-fork, reuse the Cloud scheduling and isolated
+CI pattern, not the rebase or force push. If collaborators depend on stable
+commit IDs, or existing rules forbid replacement, use a PR-based process instead.
+
+### Port the repository pieces
+
+The links below pin the [working Tumlo example](https://github.com/elav000/tumlo/tree/a6897009b406618edf674b5726409a66c64315a2).
+Adapt these pieces together, not the whole Rust build:
+
+1. **Controller and tests:** [upstream_sync.py](https://github.com/elav000/tumlo/blob/a6897009/.github/scripts/upstream_sync.py)
+   and [test-upstream-sync.py](https://github.com/elav000/tumlo/blob/a6897009/.github/scripts/test-upstream-sync.py).
+   Set `ENABLED = False` before installing. Change `REPO`, `UPSTREAM`, branch
+   names, `BASELINE`, `CONTROLS`, owner ID and commit identity. Search for
+   literal upstream names in both `prepare` and `validate_replay`. Record the
+   actual common ancestor (`git merge-base --all <fork-tip> <upstream-tip>`,
+   exactly one result). Adapt and test the exact baseline and recovery text,
+   including a first sync with no prior backup. Never invent recovery refs.
+2. **CI contract:** [ci.yml](https://github.com/elav000/tumlo/blob/a6897009/.github/workflows/ci.yml),
+   [ci-scope.py](https://github.com/elav000/tumlo/blob/a6897009/.github/scripts/ci-scope.py)
+   and [test-policy-checks.py](https://github.com/elav000/tumlo/blob/a6897009/.github/scripts/test-policy-checks.py).
+   Match the push trigger, branch parser, workflow filename in both API lookup
+   and verification, and exact job names including matrix suffixes. Replace
+   provider checks with the destination's critical regressions. Force full
+   checks for production candidates even on small diffs. Audit **all** workflows
+   triggered by candidate, lock and recovery pushes: no secrets, write token,
+   persisted credentials, privileged runners or deployments for candidate code.
+3. **Local rules:** Document what conflicts can be resolved automatically,
+   when to stop, how to recover and who can authorize publication. Test with
+   temporary Git remotes, not live main. Cover no-op, successful replay, stale
+   tips, missing jobs, wrong SHA, competing lock, recovery and failed leases.
+   Tumlo's production tests use the live `ENABLED` default; explicitly enable it
+   only in the isolated test fixture while the destination is disabled.
+
+### Prove Cloud access before scheduling
+
+1. Connect the personal GitHub account to Codex, grant access to the destination
+   and select its saved Cloud environment in a new conversation. Check that the
+   Cloud terminal can fetch both tips and read Actions runs and rulesets with
+   `gh api`. Check runner availability and billing before enabling the matrix.
+   A local login, GitHub mention or successful draft PR does not prove scheduled
+   protected pushes work. No API key or local scheduler is needed here.
+2. Start from a current fork. With owner authorization, create a **separate**
+   disposable rule as in [One-time trial prompt](#one-time-trial-prompt).
+   Tumlo checks for one active update rule per exact branch, no exclusions and
+   only the owner's numeric GitHub user ID (`gh api user --jq .id` as owner)
+   with `always` bypass. Do not loosen existing protection to make this fit.
+3. Adapt the [bootstrap](#trusted-controller) and both prompts to the destination.
+   Run the one-time task **on a schedule** in that conversation. Verify the
+   [trial](#trial) independently on GitHub, including cleanup and unchanged main.
+   If approval was needed during execution, repeat unattended before rollout.
+   The trial proves protected replacement, not real conflict resolution.
+4. After destination owner approval, enable production and record narrowly scoped
+   standing authorization in that repository. Ask the **same** conversation to
+   create a recurring task with the [weekly prompt](#weekly-prompt), explicit
+   timezone and no end date. Check the saved task's environment, instructions,
+   recurrence and active status before retiring any old timer. Keep a manual
+   fallback. Verify the first real sync against the [production gates](#production).
+   To stop future runs, pause the task; inspect any in-flight run separately.
+
 ## Scheduled Cloud sync
 
 The owner’s Codex Cloud task prepares a rebase. GitHub Actions tests it on a
