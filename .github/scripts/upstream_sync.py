@@ -15,7 +15,7 @@ UPSTREAM = 'https://github.com/crmne/spotifast.git'
 TRIAL = 'probe/sync-protected-target'
 # Enable only after the scheduled protected trial and owner schedule confirmation.
 ENABLED = False
-REQUIRED = {'scope', 'policy', 'quality', 'Nix package', 'test (ubuntu-latest)',
+REQUIRED = {'scope', 'policy', 'quality', 'docs', 'Nix package', 'test (ubuntu-latest)',
             'test (macos-latest)', 'test (windows-latest)', 'test (windows-11-arm)'}
 CONTROLS = ['.github', 'AGENTS.md', ':(glob)**/AGENTS.md', '.agents', '.codex',
             '.gitmodules', 'CONTRIBUTING.md', 'docs/superpowers']
@@ -114,8 +114,32 @@ def target(trial):
 
 
 def check_trial_rule():
-    rules = api('rules/branches/probe%2Fsync-protected-target')
-    require(any(rule['type'] == 'update' for rule in rules), 'Trial target is not protected')
+    owner = [{'actor_type': 'User', 'actor_id': 12959403, 'bypass_mode': 'always'}]
+    for name in (TRIAL, 'main'):
+        rules = api('rules/branches/' + name.replace('/', '%2F'))
+        updates = [r for r in rules if r['type'] == 'update']
+        require(len(updates) == 1, f'Unexpected update rules on {name}')
+        rule = api(f"rulesets/{updates[0]['ruleset_id']}")
+        require(rule['enforcement'] == 'active' and rule['target'] == 'branch' and
+                rule['conditions'] == {'ref_name': {'include': ['refs/heads/' + name], 'exclude': []}} and
+                rule.get('bypass_actors') == owner, f'Cannot verify owner-only protection on {name}')
+
+
+def validate_replay(work, state, sha):
+    # Rebase preserves author, original author time and subject in order. Extra
+    # commits for the baseline and repairs cannot substitute for a missing row.
+    def history(tip):
+        return git(work, 'log', '--reverse', '--format=%at%x09%an%x09%ae%x09%s',
+                   state['upstream'] + '..' + tip).splitlines()
+    original = history(state['old'])
+    require(history(sha)[:len(original)] == original, 'Fork history changed; inspect range-diff')
+    expected = git(work, 'show', state['old'] + ':' + BASELINE)
+    expected = expected.replace(f"`crmne/spotifast:main` at `{state['base']}`",
+                                f"`crmne/spotifast:main` at `{state['upstream']}`", 1)
+    marker = r'`(recovery/pre-upstream-[a-z0-9-]+)`\. Earlier recovery refs are'
+    expected, count = re.subn(marker, f"`{recovery(state['old'])}`. Earlier recovery refs are" + r'\n`\1`,', expected)
+    require(count == 1 and git(work, 'show', sha + ':' + BASELINE) == expected,
+            'Only the exact sync baseline and recovery update are permitted')
 
 
 def prepare(root, trial):
@@ -179,12 +203,7 @@ def load(root, trial):
                 sha != state['old'] and not git(work, 'diff', '--name-only', state['main'], sha),
                 'Trial must be a sibling with the same tree')
     else:
-        doc = git(work, 'show', sha + ':' + BASELINE)
-        require(f"`crmne/spotifast:main` at `{state['upstream']}`" in doc and
-                recovery(state['old']) in doc, 'Update the baseline and recovery ref')
-        old_count = git(work, 'rev-list', '--count', state['upstream'] + '..' + state['old'])
-        require(int(git(work, 'rev-list', '--count', state['upstream'] + '..' + sha)) >= int(old_count),
-                'Fork commits missing; inspect range-diff')
+        validate_replay(work, state, sha)
     return work, state, sha
 
 

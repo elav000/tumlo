@@ -355,10 +355,11 @@ jobs:
     timeout-minutes: 15
     # Pull requests and the merge queue check that the docs build; the Docs
     # workflow builds and deploys them from main.
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || startsWith(github.ref, 'refs/heads/sync-candidate/')
     steps:
       - uses: actions/checkout@v7
         with:
+          persist-credentials: false
           # The newest release tag is built at / and needs the full history.
           fetch-depth: 0
 

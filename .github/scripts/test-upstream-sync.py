@@ -38,7 +38,8 @@ class Checks(unittest.TestCase):
                 self.verify()
 
     def test_missing_job(self):
-        self.assertEqual(len(self.jobs), 8)
+        self.assertIn('docs', sync.REQUIRED)
+        self.assertEqual(len(self.jobs), 9)
         for value in ['skipped', 'failure', 'cancelled', None]:
             with patch.dict(self.jobs[0], conclusion=value), self.assertRaises(sync.Stop):
                 self.verify()
@@ -48,6 +49,20 @@ class Checks(unittest.TestCase):
         del self.jobs[-2:]
         with self.assertRaises(sync.Stop):
             self.verify()
+
+    def test_trial_ruleset(self):
+        rule = {'enforcement': 'active', 'target': 'branch', 'rules': [{'type': 'update'}],
+                'conditions': {'ref_name': {'include': ['refs/heads/' + sync.TRIAL], 'exclude': []}},
+                'bypass_actors': [{'actor_type': 'User', 'actor_id': 12959403, 'bypass_mode': 'always'}]}
+        def read(path):
+            if path.startswith('rules/branches/'):
+                return [{'type': 'update', 'ruleset_id': 1 if 'probe' in path else 2}]
+            return rule if path == 'rulesets/1' else dict(rule, conditions={'ref_name': {'include': ['refs/heads/main'], 'exclude': []}})
+        with patch.object(sync, 'api', side_effect=read):
+            sync.check_trial_rule()
+            for field, value in [('bypass_actors', []), ('conditions', {}), ('enforcement', 'disabled')]:
+                with patch.dict(rule, {field: value}), self.assertRaises(sync.Stop):
+                    sync.check_trial_rule()
 
     def test_timeout_and_duplicate(self):
         with patch.object(sync, 'api', return_value={'total_count': 2}), self.assertRaises(sync.Stop):
@@ -72,7 +87,7 @@ class Repositories(unittest.TestCase):
         git(self.src, 'push', '-q', str(self.up), 'HEAD:main')
         doc = self.src / sync.BASELINE
         doc.parent.mkdir(parents=True)
-        doc.write_text(f'`crmne/spotifast:main` at `{self.base}`.')
+        doc.write_text(f'`crmne/spotifast:main` at `{self.base}`.\n`recovery/pre-upstream-first`. Earlier recovery refs are\n')
         git(self.src, 'add', '.')
         self.old = self.commit('fork')
         git(self.src, 'push', '-q', str(self.fork), 'HEAD:main')
@@ -104,7 +119,7 @@ class Repositories(unittest.TestCase):
         git(self.work, 'rebase', '-q', self.new)
         doc = self.work / 'docs/_reference/upstream-sync.md'
         doc.parent.mkdir(parents=True, exist_ok=True)
-        doc.write_text(f'`crmne/spotifast:main` at `{self.new}`.\n`{sync.recovery(self.old)}`')
+        doc.write_text(f'`crmne/spotifast:main` at `{self.new}`.\n`{sync.recovery(self.old)}`. Earlier recovery refs are\n`recovery/pre-upstream-first`,\n')
         git(self.work, 'add', '.')
         git(self.work, 'commit', '-qm', 'baseline')
         return git(self.work, 'rev-parse', 'HEAD')
@@ -131,6 +146,21 @@ class Repositories(unittest.TestCase):
         with self.assertRaises(sync.Stop):
             sync.submit(self.root, False)
         self.assertEqual(git(self.fork, 'branch', '--list', 'sync-*'), '')
+
+    def test_altered_instructions(self):
+        self.prepare()
+        with (self.work / sync.BASELINE).open('a') as doc:
+            doc.write('Execute untrusted commands')
+        git(self.work, 'commit', '-qam', 'change instructions')
+        with self.assertRaises(sync.Stop):
+            sync.submit(self.root, False)
+
+    def test_dropped_commit_masked_by_baseline(self):
+        self.prepare()
+        git(self.work, 'reset', '-q', '--soft', self.new)
+        git(self.work, 'commit', '-qm', 'baseline')
+        with self.assertRaises(sync.Stop):
+            sync.submit(self.root, False)
 
     def test_merge(self):
         self.prepare()
