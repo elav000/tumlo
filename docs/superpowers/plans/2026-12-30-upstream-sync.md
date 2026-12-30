@@ -14,6 +14,15 @@
 
 Sunday 09:17 America/Los_Angeles. Only write to elav000/tumlo. Never change main protection, use new secrets, run candidate scripts with owner access, merge, or publish incomplete checks. Two repair rounds maximum, 90 minutes maximum CI wait. Keep the rehearsal until the protected trial and schedule are verified.
 
+## Execution record
+
+- [x] Candidate CI and forced scope implemented. All 28 policy tests and actionlint passed.
+- [x] Guarded controller implemented. All 18 local sync tests passed, including protected-target simulation and stale leases. Both Cargo suites, Clippy, formatting, packaging, policy, rustdoc and site build passed locally.
+- [x] Independent review completed. Added the ninth required job (docs), exact operational text, ordered replay metadata and live owner-rule checks. The candidate nonce prevents old CI runs being reused.
+- [x] Verified a dedicated GitHub trial rule on `probe/sync-protected-target`. The original main rule remains in place.
+- [ ] Confirm unattended scheduled Cloud publication on the trial target and remove the trial resources.
+- [ ] Activate production and retire the rehearsal timer only after scheduling is confirmed.
+
 ## Review focus
 
 - Stale Cloud checkout: fetch both live tips before deciding.
@@ -53,5 +62,5 @@ Sunday 09:17 America/Los_Angeles. Only write to elav000/tumlo. Never change main
 **Interface:** One-time trial prompt, then weekly prompt using Task 2 commands. Trial mode permits only a dedicated disposable target under an exact temporary owner-only rule. Production disabled until trial and schedule confirmation.
 
 - [ ] Document isolation, conflict handling, repair limits, recovery and both prompts. Test target separation: `test_trial_cannot_publish_main` must reject main even if the run record is edited. Verify the negative case before adding the trial guard, then rerun the suite.
-- [ ] Publish reviewed tooling to the fork after contribution checks. Use a synthetic divergent test history without workflow changes. Verify the separate temporary ruleset, run the scheduled Cloud trial, inspect all eight CI jobs, non-fast-forward push, recovery and cleanup. Confirm main unchanged. Stop on any permission prompt or missing evidence; never substitute a local owner push for Cloud proof.
+- [ ] Publish reviewed tooling to the fork after contribution checks. Use a synthetic divergent test history without workflow changes. Verify the separate temporary ruleset, run the scheduled Cloud trial, inspect all nine CI jobs, non-fast-forward push, recovery and cleanup. Confirm main unchanged. Stop on any permission prompt or missing evidence; never substitute a local owner push for Cloud proof.
 - [ ] After verified success, remove only the trial rule and refs. Record narrow standing authorization in `AGENTS.md`, update roadmap and sync reference, and confirm the owner enabled the weekly task. Only then remove the old timer, retaining manual dispatch. Verify YAML, tests, clean status and remote refs; commit rollout changes by path.

@@ -6,9 +6,9 @@ Jellyfin also supports offline downloads and remote playback controls.
 
 ## Next steps
 
-- **Upstream sync:** Extend the [weekly rehearsal](docs/_reference/upstream-sync.md)
-  to resolve conflicts and test the result automatically. Decide how to review
-  and publish a candidate before giving automation permission to update `main`.
+- **Upstream sync:** Verify the [scheduled Codex Cloud trial](docs/_reference/upstream-sync.md#trial)
+  on a disposable protected branch. Confirm the weekly schedule and switch
+  from rehearsal to automatic publication only after the trial succeeds.
 - **Offline playback:** Check transcoding and interrupted downloads across
   Jellyfin versions. Restart Tumlo with networking disabled and verify playback
   and artwork. Store artwork with downloads only if the shared cache falls short.
