@@ -9,7 +9,7 @@
 #[path = "jellyfin/worker.rs"]
 pub mod jellyfin;
 
-use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -1551,19 +1551,7 @@ impl Backend {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .push(cache.clone());
         }
-        if self.offline
-            && !matches!(
-                command,
-                Command::Accent { .. }
-                    | Command::ClearAudioCache
-                    | Command::ClearArtCache { .. }
-                    | Command::RetryCredentialRestore
-                    | Command::Shutdown
-                    | Command::CheckForUpdates { .. }
-                    | Command::DownloadUpdate { .. }
-                    | Command::InstallUpdate { .. }
-            )
-        {
+        if self.offline && !Self::runs_offline(&command) {
             return;
         }
         let _ = self.commands.send(command);
@@ -1576,6 +1564,8 @@ impl Backend {
             command,
             Command::Accent { .. }
                 | Command::ClearAudioCache
+                | Command::ClearArtCache { .. }
+                | Command::RetryCredentialRestore
                 | Command::OpenFolder(_)
                 | Command::Shutdown
                 | Command::CheckForUpdates { .. }
@@ -9485,6 +9475,10 @@ mod authorization_tests {
         assert!(Backend::runs_offline(&Command::OpenFolder(
             "/tmp/skins".into()
         )));
+        assert!(Backend::runs_offline(&Command::ClearArtCache {
+            ctx: egui::Context::default(),
+        }));
+        assert!(Backend::runs_offline(&Command::RetryCredentialRestore));
         assert!(!Backend::runs_offline(&Command::SoloistDevice(None)));
     }
 
@@ -9506,6 +9500,7 @@ mod authorization_tests {
             ProxyConfig::Off,
             crate::vis::AudioTap::new(),
             crate::eq::shared(),
+            Arc::default(),
         );
         let mut backend = Backend::spawn(dirs, config, None, Waker::default(), false);
         let thread = backend.thread.take().unwrap();

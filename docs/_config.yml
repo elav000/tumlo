@@ -1,5 +1,5 @@
 title: Tumlo
-spotifast_version: "0.18.0"
+spotifast_version: "0.19.0"
 description: A fast, lightweight music player for Spotify and Jellyfin on Linux, macOS, and Windows.
 lang: en-US
 timezone: Europe/Berlin

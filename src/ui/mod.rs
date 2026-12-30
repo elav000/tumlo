@@ -86,8 +86,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 jellyfin::show(app, ui);
             }
             keep_room_for_panels(app, ctx);
-            devices::popup(app, ctx);
-            dialogs::show(app, ctx);
+            modals(app, ctx);
             update::show(app, ctx);
             toasts(app, ctx, theme::PLAYER_BAR_HEIGHT + 16.0);
             caption_buttons(ui, &app.palette, app.locale);
@@ -107,6 +106,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         player_bar::end_tint_session(ctx);
         login::show(app, ui, connecting);
+        keep_room_for_panels(app, ctx);
         devices::popup(app, ctx);
         update::show(app, ctx);
         toasts(app, ctx, 20.0);
@@ -509,6 +509,9 @@ fn central(app: &mut App, ui: &mut egui::Ui) {
                                 }
                                 CentralPage::Spotify(Page::Artist(id)) => {
                                     artist::show(app, ui, &id)
+                                }
+                                CentralPage::Spotify(Page::ArtistLikedSongs(id)) => {
+                                    artist::liked_songs(app, ui, &id)
                                 }
                                 CentralPage::Spotify(Page::Show(id)) => show::show(app, ui, &id),
                                 CentralPage::Spotify(Page::Radio(seed)) => {

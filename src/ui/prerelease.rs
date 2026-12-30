@@ -8,7 +8,7 @@ use egui::{Color32, Frame, Margin, Sense, Stroke, Vec2, vec2};
 use super::widgets;
 use crate::api::models::pick_image;
 use crate::app::App;
-use crate::i18n::gettext;
+use crate::i18n::{gettext, pgettext};
 use crate::model::{Action, RowContext};
 use crate::prerelease::Prerelease;
 use crate::theme::{self, Icon};

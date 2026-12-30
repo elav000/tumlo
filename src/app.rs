@@ -426,6 +426,97 @@ pub struct NowPlaying {
     pub resuming: bool,
 }
 
+/// A timer lasts for this app session only. Track-end timers follow playback
+/// position, so pausing and seeking adjust their deadline.
+#[derive(Clone, Debug)]
+pub(crate) enum SleepTimer {
+    Deadline(Instant),
+    Track {
+        uri: String,
+        sequence: Option<u64>,
+        end: Option<Instant>,
+    },
+}
+
+fn advance_sleep_timer(
+    timer: SleepTimer,
+    now: Instant,
+    playback: Option<&NowPlaying>,
+    current_sequence: Option<u64>,
+) -> (Option<SleepTimer>, bool) {
+    match timer {
+        SleepTimer::Deadline(end) if now >= end => (None, true),
+        SleepTimer::Deadline(end) => (Some(SleepTimer::Deadline(end)), false),
+        SleepTimer::Track { uri, sequence, end } => match playback {
+            None => (
+                Some(SleepTimer::Track {
+                    uri,
+                    sequence,
+                    end: None,
+                }),
+                false,
+            ),
+            Some(track)
+                if track.uri != uri
+                    || sequence.zip(current_sequence).is_some_and(|(a, b)| a != b) =>
+            {
+                // A transition at the predicted end has already started the
+                // next song. A change earlier than that cancels the timer.
+                (
+                    None,
+                    end.is_some_and(|end| {
+                        end.saturating_duration_since(now) <= Duration::from_millis(250)
+                    }),
+                )
+            }
+            Some(track) if track.loading => (Some(SleepTimer::Track { uri, sequence, end }), false),
+            Some(track) if !track.playing || track.duration_ms == 0 => (
+                Some(SleepTimer::Track {
+                    uri,
+                    sequence: sequence.or(current_sequence),
+                    end: None,
+                }),
+                false,
+            ),
+            Some(track) => {
+                let remaining = track.duration_ms.saturating_sub(track.position_ms);
+                // A remote Repeat One can report the same URI near position
+                // zero before we inspect the old deadline. Its position should
+                // be no further into the new play than the time past that end.
+                let remote_repeat_at_end = !track.local
+                    && track.repeat == RepeatMode::Track
+                    && end.is_some_and(|end| {
+                        now.checked_duration_since(end).is_some_and(|past_end| {
+                            u128::from(track.position_ms) <= past_end.as_millis()
+                        })
+                    });
+                if remaining == 0 || remote_repeat_at_end {
+                    (None, true)
+                } else {
+                    let end = now + Duration::from_millis(u64::from(remaining));
+                    (
+                        Some(SleepTimer::Track {
+                            uri,
+                            sequence: sequence.or(current_sequence),
+                            end: Some(end),
+                        }),
+                        false,
+                    )
+                }
+            }
+        },
+    }
+}
+
+fn sleep_track_wait(end: Instant, now: Instant, loading: bool) -> Duration {
+    let wait = end.saturating_duration_since(now);
+    if loading && wait.is_zero() {
+        Duration::from_millis(250)
+    } else {
+        wait
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AudioFormat {
     pub bitrate_kbps: Option<u32>,
@@ -1989,6 +2080,7 @@ impl App {
             resume_position_ms: session.last_position_ms,
             resume_load: None,
             resume_queue: session.last_added_queue.clone(),
+            resume_on_soloist: false,
             manual_queue: ManualQueue::default(),
             mixed_queue: session.mixed_queue.clone().into(),
             provider_continuation: session.provider_continuation.clone(),
@@ -2969,7 +3061,7 @@ impl App {
     }
 
     fn refresh_frame_now(&mut self) {
-        self.frame_now = self
+        let mut now = self
             .jellyfin_now_playing()
             .or_else(|| self.requested_track_preview())
             .or_else(|| self.now_playing_live())
@@ -3110,7 +3202,8 @@ impl App {
                 album_name: track.album.clone(),
                 album_id: cached
                     .and_then(|cached| cached.album.as_ref())
-                    .map(|album| album.id.clone()),
+                    .map(|album| album.id.clone())
+                    .filter(|id| !id.is_empty()),
                 audio_format: None,
                 show_id: None,
                 art_url: track.art_url.clone().or_else(|| self.local_art(&track.uri)),
@@ -3409,6 +3502,7 @@ impl App {
             self.assumed_context = None;
             self.queue_start_pending = None;
             self.resume_load = None;
+            self.resume_on_soloist = false;
             self.soloist_resume = false;
             self.clear_play_pending();
         }
@@ -3667,7 +3761,11 @@ impl App {
 
     fn pause_spotify_playback(&mut self) {
         self.supersede_play_search();
-        self.queued_play = None;
+        self.drop_held_requests();
+        self.soloist_handback = false;
+        self.soloist_select = false;
+        self.liked_play_wait = None;
+        self.cancel_queued_play();
         self.intent_track = None;
         self.optimistic_playing = None;
         self.clear_play_pending();
@@ -4559,7 +4657,7 @@ impl App {
                 if !ready {
                     // Remembered before the target goes: the player may stop
                     // mid-song, and its song should carry on when it is back.
-                    self.soloist_resume |= !self.jellyfin_player.controls_output()
+                    if !self.jellyfin_player.controls_output()
                         && self.soloist_device_id.is_some()
                         && self.targets_own_soloist()
                         && self.now_playing().is_some_and(|now| now.playing)
@@ -4770,11 +4868,20 @@ impl App {
                 self.soloist_onboarding = crate::settings::SoloistOnboarding::Complete;
                 self.save_session();
             }
-            let elsewhere = self.remote_fresh().is_some_and(|remote| {
-                remote.state.is_playing
-                    && remote.state.device.as_ref().and_then(|d| d.id.as_deref())
-                        != Some(id.as_str())
-            });
+            let playing_on = self
+                .remote_fresh()
+                .filter(|remote| remote.state.is_playing)
+                .map(|remote| remote.state.device.as_ref().and_then(|d| d.id.as_deref()));
+            // librespot connects first and may take the last session over by
+            // itself. That is no other device the listener chose, and a song
+            // whose key Spotify refuses never makes `local` active.
+            let built_in_playing = self.local_device_id.is_some()
+                && playing_on == Some(self.local_device_id.as_deref());
+            let elsewhere =
+                !built_in_playing && playing_on.is_some_and(|device| device != Some(id.as_str()));
+            // A song paused on another device is that device's too.
+            let built_in_has_it =
+                built_in_playing || (self.local.is_active() && self.remote_elsewhere().is_none());
             let resume = std::mem::take(&mut self.soloist_resume)
                 && !elsewhere
                 && !self.jellyfin_player.controls_output();
@@ -4792,12 +4899,18 @@ impl App {
                 self.soloist_handback = resume;
             } else if resume {
                 self.transfer_remote(id, true);
+                self.soloist_handback = true;
+            } else if select_on_bind
+                && !self.jellyfin_player.controls_output()
+                && built_in_has_it
+                && self.selected_device.is_none()
+            {
+                let play = built_in_playing || self.now_playing().is_some_and(|now| now.playing);
+                self.transfer_remote(id, play);
             } else if select_on_bind
                 && !self.local.is_active()
                 && self.selected_device.is_none()
-                && self
-                    .remote_fresh()
-                    .is_none_or(|remote| !remote.state.is_playing)
+                && !elsewhere
             {
                 self.selected_device = Some(id);
             }
@@ -5558,6 +5671,7 @@ impl App {
     fn has_combined_soloist_resume(&self) -> bool {
         self.catalog_scope() == crate::provider::CatalogScope::All
             && self.settings.soloist_enabled
+            && self.queued_play.is_none()
             && self.resume_only()
     }
 
@@ -13585,6 +13699,7 @@ impl App {
         if self.settings.soloist_enabled
             && let Some(id) = &self.soloist_device_id
             && self.selected_device.is_none()
+            && self.local_transfer_sequence.is_none()
             && !self.local.is_active()
             && (self.remote_elsewhere().is_none()
                 || self.user_id().is_some_and(|account| {
@@ -13598,8 +13713,20 @@ impl App {
     }
 
     fn start_play_on(&mut self, request: PlayRequest, shuffle_first: bool, target: Target) {
-        // Whatever starts now replaces a play still waiting for Liked Songs.
+        self.soloist_handback = false;
+        // Whatever starts now replaces a play still waiting for Liked Songs,
+        // or for the device list after a 404.
         self.liked_play_wait = None;
+        self.drop_held_requests();
+        // Spotify plays the playlist as it is now; the rows shown must be too.
+        if let Some(id) = request
+            .context_uri
+            .as_deref()
+            .and_then(|uri| uri.strip_prefix("spotify:playlist:"))
+        {
+            let id = id.to_string();
+            self.check_playlist(&id, Some(PLAYLIST_PLAY_CHECK));
+        }
         if self.spotify_play_waiting() && !self.soloist_recovering() {
             self.clear_play_pending();
             return;
@@ -13706,7 +13833,8 @@ impl App {
             shuffle: shuffle.then_some(true),
             at: Instant::now(),
         });
-        self.queue_start_pending = Some(target.clone());
+        self.mark_queue_start(target.clone());
+        self.queued_play_mark = self.queue_start_mark;
         // Held for Soloist, never handed to the built-in player meanwhile.
         if self.spotify_play_waiting() {
             self.queued_play = Some(request);
@@ -14218,6 +14346,9 @@ impl App {
     }
 
     fn toggle_play(&mut self) {
+        // A press now replaces a play waiting for the device list.
+        self.drop_held_requests();
+        self.soloist_handback = false;
         if self.jellyfin_player.controls_output() {
             self.jellyfin_player.toggle();
             return;
@@ -14244,6 +14375,7 @@ impl App {
             return;
         }
         if self.has_combined_soloist_resume() && self.resume_last() {
+            self.resume_on_soloist = true;
             return;
         }
         let playing = self.now_playing().map(|now| now.playing);
@@ -16532,6 +16664,12 @@ impl App {
                     | Action::PlayFromRow { .. }
                     | Action::ShufflePlay(_)
             ) || (matches!(&action, Action::TogglePlay) && self.has_combined_soloist_resume()));
+        // A queued play shows as playing, so Pause must reach the cancellation
+        // even while Soloist verifies playback. Any other toggle cancels the
+        // queued play without sending a Play command.
+        let queued_toggle = self.queued_play.is_some() && matches!(&action, Action::TogglePlay);
+        let cancels_queued_play =
+            queued_toggle && self.now_playing().is_some_and(|now| now.playing);
         if self.soloist_waiting()
             && !held
             && !cancels_queued_play
@@ -16574,6 +16712,18 @@ impl App {
                 self.cancel_queued_play();
             }
             return;
+        }
+        if matches!(self.sleep_timer, Some(SleepTimer::Track { .. })) {
+            let changes_song = self.changes_song_by_hand(&action);
+            if changes_song || matches!(&action, Action::PlaySearch { .. }) {
+                self.sleep_timer = None;
+            } else if matches!(
+                &action,
+                Action::Seek(_) | Action::SeekBy(_) | Action::Previous
+            ) && let Some(SleepTimer::Track { end, .. }) = &mut self.sleep_timer
+            {
+                *end = None;
+            }
         }
         if matches!(&action, Action::Jellyfin(_))
             || (self.jellyfin_player.controls_output()
@@ -26721,6 +26871,189 @@ mod tests {
         );
     }
 
+    /// A local file plays under its own tags: the track cache answers by
+    /// the URI's last segment, and a local URI's last segment is a
+    /// duration, so a queue row filed under it must never stand in for
+    /// the live metadata.
+    #[test]
+    fn a_local_track_never_borrows_the_track_cache() {
+        use crate::api::models::{Album, ArtistRef, Track};
+        let mut app = headless_app();
+        // A queue row for a local file, cached by the duration the way
+        // popping the queue head does.
+        app.track_cache.insert(
+            "180".into(),
+            Track {
+                id: Some("whatever".into()),
+                name: "Cached Name".into(),
+                artists: vec![ArtistRef {
+                    id: Some("cached-artist".into()),
+                    name: "Cached Artist".into(),
+                    uri: None,
+                }],
+                album: Some(Album {
+                    id: "cached-album".into(),
+                    name: "Cached Album".into(),
+                    ..Default::default()
+                }),
+                duration_ms: 180_000,
+                ..Default::default()
+            },
+        );
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:local:Live Artist:Live Album:Live Title:180".into(),
+            title: "Live Title".into(),
+            artists: vec![ArtistRef {
+                id: None,
+                name: "Live Artist".into(),
+                uri: None,
+            }],
+            album: "Live Album".into(),
+            duration_ms: 180_000,
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        let now = app.now_playing_live().expect("the local song plays");
+        assert_eq!(
+            now.subtitle, "Live Artist",
+            "the tags name the song, not the cache"
+        );
+        assert_eq!(now.artists.len(), 1);
+        assert_eq!(now.artists[0].name, "Live Artist");
+        assert_eq!(now.artists[0].id, None);
+        assert_eq!(now.album_id, None, "the cache does not name the album");
+        app.backend.shutdown();
+    }
+
+    /// The item built for the playing song reads the live tags too: the
+    /// queue's menus and drags take their track from here, so a duration
+    /// collision in the cache must not hand them another song.
+    #[test]
+    fn the_playing_item_of_a_local_file_never_borrows_the_cache() {
+        use crate::api::models::{ArtistRef, Track};
+        let mut app = headless_app();
+        app.track_cache.insert(
+            "180".into(),
+            Track {
+                id: Some("whatever".into()),
+                uri: "spotify:local:Cached Artist:Cached Album:Cached Name:180".into(),
+                name: "Cached Name".into(),
+                artists: vec![ArtistRef {
+                    id: Some("cached-artist".into()),
+                    name: "Cached Artist".into(),
+                    uri: None,
+                }],
+                duration_ms: 180_000,
+                ..Default::default()
+            },
+        );
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:local:Live Artist:Live Album:Live Title:180".into(),
+            title: "Live Title".into(),
+            artists: vec![ArtistRef {
+                id: None,
+                name: "Live Artist".into(),
+                uri: None,
+            }],
+            album: "Live Album".into(),
+            duration_ms: 180_000,
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        let Some(crate::api::models::PlayableItem::Track(item)) = app.now_playing_item() else {
+            panic!("the local song has an item");
+        };
+        assert_eq!(item.name, "Live Title", "the tags name the item");
+        assert_eq!(
+            item.uri,
+            "spotify:local:Live Artist:Live Album:Live Title:180"
+        );
+        assert_eq!(item.artists[0].name, "Live Artist");
+        app.backend.shutdown();
+    }
+
+    /// The optimistic preview keeps working for a local file whose queue
+    /// row is already cached: the row is the same song, so its album id
+    /// and artists stand in until the file's own tags load.
+    #[test]
+    fn a_matching_local_queue_row_still_lends_its_credits() {
+        use crate::api::models::{Album, ArtistRef, Track};
+        let mut app = headless_app();
+        app.track_cache.insert(
+            "180".into(),
+            Track {
+                id: Some("whatever".into()),
+                uri: "spotify:local:Live Artist:Live Album:Live Title:180".into(),
+                name: "Live Title".into(),
+                artists: vec![ArtistRef {
+                    id: None,
+                    name: "Live Artist".into(),
+                    uri: None,
+                }],
+                album: Some(Album {
+                    id: "row-album".into(),
+                    ..Default::default()
+                }),
+                duration_ms: 180_000,
+                ..Default::default()
+            },
+        );
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: "spotify:local:Live Artist:Live Album:Live Title:180".into(),
+            title: "Live Title".into(),
+            artists: vec![ArtistRef {
+                id: None,
+                name: "Live Artist".into(),
+                uri: None,
+            }],
+            album: "Live Album".into(),
+            duration_ms: 180_000,
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        let now = app.now_playing_live().expect("the local song plays");
+        assert_eq!(
+            now.album_id,
+            Some("row-album".to_string()),
+            "the matching row's album stands in"
+        );
+        assert_eq!(now.artists[0].name, "Live Artist");
+        app.backend.shutdown();
+    }
+
+    /// The resume and double-click previews read the cache only for the
+    /// song they were asked about: a row cached under another local
+    /// file's matching duration stays out.
+    #[test]
+    fn the_preview_reads_the_cache_only_for_the_same_song() {
+        use crate::api::models::{ArtistRef, Track};
+        let mut app = headless_app();
+        app.track_cache.insert(
+            "180".into(),
+            Track {
+                uri: "spotify:local:Live Artist:Live Album:Live Title:180".into(),
+                name: "Live Title".into(),
+                artists: vec![ArtistRef {
+                    id: None,
+                    name: "Live Artist".into(),
+                    uri: None,
+                }],
+                duration_ms: 180_000,
+                ..Default::default()
+            },
+        );
+        let now = app
+            .cached_track_preview("spotify:local:Live Artist:Live Album:Live Title:180", 0)
+            .expect("the same song's row is used");
+        assert_eq!(now.title, "Live Title");
+        assert!(
+            app.cached_track_preview("spotify:local:Other Artist:Other Album:Other Title:180", 0)
+                .is_none(),
+            "a different song under the same duration stays out"
+        );
+        app.backend.shutdown();
+    }
+
     #[test]
     fn provider_search_and_playlist_actions_keep_account_identity() {
         use crate::{
@@ -27603,6 +27936,34 @@ mod tests {
         app.backend.shutdown();
     }
 
+    /// A market relink keeps its optimistic preview: the release Spotify
+    /// substituted for the requested track counts as that track, so the
+    /// strict URI match does not turn it away.
+    #[test]
+    fn a_relinked_track_answers_for_the_uri_it_was_asked_for() {
+        use crate::api::models::{LinkedTrack, Track};
+        let mut app = headless_app();
+        app.track_cache.insert(
+            "old".into(),
+            Track {
+                id: Some("new".into()),
+                uri: "spotify:track:new".into(),
+                name: "Karma Police".into(),
+                linked_from: Some(LinkedTrack {
+                    id: Some("old".into()),
+                    uri: "spotify:track:old".into(),
+                }),
+                duration_ms: 264_000,
+                ..Default::default()
+            },
+        );
+        let now = app
+            .cached_track_preview("spotify:track:old", 0)
+            .expect("the relinked track previews");
+        assert_eq!(now.title, "Karma Police");
+        app.backend.shutdown();
+    }
+
     #[test]
     fn same_provider_detour_preserves_the_base_context() {
         use crate::provider::{ProviderContinuation, ProviderQueueItem};
@@ -28091,6 +28452,7 @@ mod tests {
     fn a_playing_song_keeps_its_pause_control_while_a_play_is_queued() {
         let mut app = headless_app();
         app.frame_now = Some(NowPlaying {
+            stamp: crate::provider::ProviderStamp::Spotify,
             local: true,
             device_name: None,
             device_kind: None,
@@ -28101,6 +28463,7 @@ mod tests {
             subtitle: String::new(),
             album_name: String::new(),
             album_id: None,
+            audio_format: None,
             show_id: None,
             art_url: None,
             art_small: None,
@@ -33830,7 +34193,7 @@ mod tests {
             } else {
                 &[]
             };
-            assert_eq!(app.manual_queue, expected);
+            assert_eq!(app.manual_queue.as_ref(), expected);
             let queued = app.backend.take_queue_requests();
             assert_eq!(queued.len(), expected.len(), "{queued:?}");
             assert!(
@@ -34670,6 +35033,43 @@ mod tests {
     }
 
     #[test]
+    fn a_stale_report_of_soloist_playing_still_selects_it() {
+        use crate::soloist::{Status, Update};
+        let mut app = test_app("soloist-stale-playing");
+        app.backend.set_offline(true);
+        app.auth = AuthStatus::Connected {
+            username: "listener".into(),
+        };
+        app.settings.soloist_enabled = true;
+        app.soloist_onboarding = crate::settings::SoloistOnboarding::Complete;
+        app.local_ready = true;
+        let own = Device {
+            id: Some("own".into()),
+            name: "owned".into(),
+            ..Default::default()
+        };
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(own.clone()),
+                is_playing: true,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.on_soloist(Update::Status(Status::Ready {
+            name: "owned".into(),
+            version: "test".into(),
+            expires: u64::MAX,
+        }));
+        app.devices = vec![own];
+        app.bind_soloist_device();
+        assert_eq!(app.selected_device.as_deref(), Some("own"));
+        app.remote = None;
+        assert_eq!(app.target(), Target::Remote(Some("own".into())));
+        app.backend.shutdown();
+    }
+
+    #[test]
     fn combined_startup_holds_resume_until_soloist_is_verified() {
         use crate::{provider::CatalogScope, soloist::Status};
 
@@ -34682,6 +35082,7 @@ mod tests {
         });
         app.resume_track = Some("spotify:track:saved".into());
         app.resume_position_ms = 12_000;
+        app.resume_queue = vec!["spotify:track:queued".into()];
 
         app.apply(Action::TogglePlay, &egui::Context::default());
 
@@ -34707,6 +35108,57 @@ mod tests {
             [ApiRequest::Remote { action: RemoteAction::Play, device_id: Some(id), play: Some(play), .. }]
                 if id == "own" && play.uris == ["spotify:track:saved"] && play.position_ms == 12_000
         ));
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(Device {
+                    id: Some("own".into()),
+                    ..Default::default()
+                }),
+                is_playing: true,
+                item: Some(queued_song("spotify:track:saved")),
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.on_now_playing_changed();
+        assert_eq!(app.manual_queue, ["spotify:track:queued"]);
+        app.backend.shutdown();
+    }
+
+    #[test]
+    fn playing_on_another_device_does_not_select_soloist() {
+        use crate::soloist::{Status, Update};
+        let mut app = test_app("soloist-playing-elsewhere");
+        app.backend.set_offline(true);
+        app.auth = AuthStatus::Connected {
+            username: "listener".into(),
+        };
+        app.settings.soloist_enabled = true;
+        app.soloist_onboarding = crate::settings::SoloistOnboarding::Complete;
+        app.remote = Some(RemoteSnapshot {
+            state: PlaybackState {
+                device: Some(Device {
+                    id: Some("phone".into()),
+                    name: "Phone".into(),
+                    ..Default::default()
+                }),
+                is_playing: true,
+                ..Default::default()
+            },
+            received_at: Instant::now(),
+        });
+        app.on_soloist(Update::Status(Status::Ready {
+            name: "owned".into(),
+            version: "test".into(),
+            expires: u64::MAX,
+        }));
+        app.devices = vec![Device {
+            id: Some("own".into()),
+            name: "owned".into(),
+            ..Default::default()
+        }];
+        app.bind_soloist_device();
+        assert!(app.selected_device.is_none());
         app.backend.shutdown();
     }
 
@@ -39467,6 +39919,37 @@ mod tests {
             app.backend.art().prefetch(&ctx, url),
             "nothing should have asked for it before"
         );
+    }
+
+    /// On a metered connection no cover is fetched ahead of a list: the
+    /// covers on screen are not even looked at.
+    #[test]
+    fn a_metered_connection_fetches_no_covers_ahead() {
+        let app = headless_app();
+        let ctx = egui::Context::default();
+        let warm = |metered: bool| {
+            change_power(&app, |conditions| conditions.metered = metered);
+            let asked = std::cell::Cell::new(0);
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800.0, 400.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    crate::ui::widgets::warm_card_covers(ui, &app, 40, 180.0, |index| {
+                        asked.set(asked.get() + 1);
+                        Some(format!("https://i.scdn.co/image/ahead{index}"))
+                    });
+                },
+            );
+            output.textures_delta.clear();
+            asked.get()
+        };
+        assert_eq!(warm(true), 0, "a metered connection waits");
+        assert!(warm(false) > 0, "the covers on screen are looked at");
     }
 
     #[test]

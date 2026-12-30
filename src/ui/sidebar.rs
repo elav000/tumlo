@@ -299,7 +299,7 @@ fn finish_entry_interaction(
     {
         let target = if entry.liked {
             Some(AlbumAddTarget::LikedSongs)
-        } else if let Page::Playlist(id) = &entry.page {
+        } else if let Some(Page::Playlist(id)) = &entry.page {
             Some(AlbumAddTarget::Playlist {
                 id: id.clone(),
                 name: entry.name.clone(),

@@ -51,7 +51,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, page: Page) {
                 let uri = album.uri.clone();
                 let subtitle = join_names(album.artists.iter().map(|artist| artist.name.as_str()));
                 let context_here = app.playing_context_uri().as_deref() == Some(uri.as_str());
-                let card_art = app.art_px(widgets::CARD_ART);
                 let card = item_card(
                     app,
                     ui,
@@ -72,6 +71,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, page: Page) {
                         selected: false,
                         current: context_here,
                     },
+                );
+                widgets::set_album_drag(
+                    ui.ctx(),
+                    &card.response,
+                    &album.uri,
+                    &album.name,
+                    pick_image(&album.images, card_art),
                 );
                 fastframe_ui::Menu::new()
                     .id(ui.make_persistent_id(("library-album-menu", &album.uri)))
@@ -113,7 +119,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, page: Page) {
                 let id = artist.id.clone();
                 let uri = artist.uri.clone();
                 let context_here = app.playing_context_uri().as_deref() == Some(uri.as_str());
-                let card_art = app.art_px(widgets::CARD_ART);
                 let card = item_card(
                     app,
                     ui,

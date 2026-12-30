@@ -359,13 +359,15 @@ const SECTION_GAP: f32 = 14.0;
 fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool, view: &QueuePresentation) {
     let palette = app.palette;
     // Neither the Web API nor librespot can reorder or insert into a live
-    // remote queue, so without local playback active every drop just
-    // appends, same as the "Add to queue" menu item.
+    // remote queue, so without local playback active a song dropped from
+    // elsewhere just appends, same as the "Add to queue" menu item.
     let reorderable = view.spotify_drag_reorderable();
     let provider_reorderable = view.provider_drag_reorderable();
     if view.uses_spotify_rows()
         && !reorderable
         && let Some(track) = queue_drop(ui, ui.clip_rect())
+        // A row already in the queue cannot move here or queue a second copy.
+        && !track.from_queue
         && let Some(action) = view.spotify_drop_action(&track, None)
     {
         app.actions.push(action);
@@ -443,6 +445,8 @@ fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool, view: &QueuePresent
         // the first one.
         if reorderable
             && let Some(track) = queue_drop(ui, ui.clip_rect())
+            // The row still held when the queue emptied just started playing.
+            && !track.from_queue
             && let Some(action) = view.spotify_drop_action(&track, Some(0))
         {
             app.actions.push(action);
@@ -548,6 +552,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool, view: &QueuePresent
                 (row >= 0.0).then(|| (row.round() as usize).min(queued_len))
             })
             .flatten();
+        warm_queue_covers(ui, app, &view.rows[..queued_len], row_height + gap, compact);
         widgets::virtual_rows(ui, queued_len, row_height + gap, |ui, index| {
             let width = ui.available_width();
             let shift = ui.ctx().animate_value_with_time(
@@ -636,8 +641,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, compact: bool, view: &QueuePresent
             palette.text,
         );
         ui.add_space(4.0);
-        let unqueued = queue_len - queued_len;
-        warm_queue_covers(ui, app, queued_len, unqueued, row_height, compact);
+        warm_queue_covers(ui, app, &view.rows[queued_len..], row_height, compact);
         widgets::virtual_rows(ui, queue_len - queued_len, row_height, |ui, index| {
             queue_row(app, ui, view, queued_len + index, compact, 0.0);
         });
@@ -772,18 +776,19 @@ fn recents_contents(app: &mut App, ui: &mut egui::Ui, view: &QueuePresentation) 
 }
 
 /// Fetches the covers of the queue's songs a little past those on screen,
-/// for the `count` rows from `first` on that one `virtual_rows` call lays out.
+/// using the same playback snapshot as the rows being drawn.
 fn warm_queue_covers(
     ui: &egui::Ui,
     app: &App,
-    first: usize,
-    count: usize,
+    rows: &[QueueEntry],
     row_height: f32,
     compact: bool,
 ) {
-    let songs = app.queue.get().map(|queue| queue.queue.as_slice());
-    widgets::warm_row_covers(ui, app, count, row_height, compact, |index| {
-        songs?.get(first + index)
+    widgets::warm_row_covers(ui, app, rows.len(), row_height, compact, |index| {
+        let QueueEntry::Spotify(item) = rows.get(index)? else {
+            return None;
+        };
+        Some(item.as_ref())
     });
 }
 
@@ -840,6 +845,7 @@ fn show_entry(
                     show_album: layout.show_album,
                     added_at,
                     added_by: None,
+                    added_by_id: None,
                     show_added_by: false,
                     show_plays: false,
                     compact: layout.compact,

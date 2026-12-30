@@ -1062,17 +1062,17 @@ impl From<fastframe_audio::OpenError> for OpenError {
 }
 
 /// How the playback streams appear in system mixers.
-pub(crate) const MIXER_APP_NAME: &str = "Spotifast";
-pub(crate) const MIXER_ICON_NAME: &str = "spotifast";
+pub(crate) const MIXER_APP_NAME: &str = crate::brand::PRODUCT_NAME;
+pub(crate) const MIXER_ICON_NAME: &str = crate::brand::PRODUCT_SLUG;
 pub(crate) const MIXER_MEDIA_NAME: &str = "Spotify playback";
 
-/// Names Spotifast, with the desktop entry's icon, in the system's volume
+/// Names the app, with the desktop entry's icon, in the system's volume
 /// mixer (PipeWire and PulseAudio) for every output opened afterwards. Call
 /// once at startup, before any output is listed or opened.
 pub fn name_in_mixers() {
     let _ = fastframe_audio::set_app_info(fastframe_audio::AppInfo {
-        name: crate::brand::PRODUCT_NAME.to_owned(),
-        icon: Some(crate::brand::PRODUCT_SLUG.to_owned()),
+        name: MIXER_APP_NAME.to_owned(),
+        icon: Some(MIXER_ICON_NAME.to_owned()),
     });
 }
 

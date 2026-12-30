@@ -494,7 +494,7 @@ fn made_for_you(app: &mut App, ui: &mut egui::Ui, title: &str) {
     if playlists.is_empty() && !loading && failure.is_none() {
         return;
     }
-    widgets::shelf(ui, &palette, "made-for-you", title, |ui| {
+    widgets::shelf(ui, &palette, app.locale, "made-for-you", title, |ui| {
         if playlists.is_empty() && loading {
             widgets::skeleton_cards(ui, &palette, app.locale, 7, false);
         } else if playlists.is_empty()
@@ -517,7 +517,7 @@ fn top_mixes(app: &mut App, ui: &mut egui::Ui, title: &str) {
     else {
         return;
     };
-    widgets::shelf(ui, &palette, "top-mixes", title, |ui| {
+    widgets::shelf(ui, &palette, app.locale, "top-mixes", title, |ui| {
         playlist_cards(app, ui, "home-top_mixes-menu", &playlists)
     });
 }
@@ -534,7 +534,7 @@ fn new_releases(app: &mut App, ui: &mut egui::Ui, title: &str) {
     if albums.is_empty() && !loading && failure.is_none() {
         return;
     }
-    let open = widgets::linked_shelf(ui, &palette, "new-releases", title, |ui| {
+    let open = widgets::linked_shelf(ui, &palette, app.locale, "new-releases", title, |ui| {
         if albums.is_empty() && loading {
             widgets::loading_row(ui, &palette, app.locale);
         } else if albums.is_empty()
@@ -656,13 +656,13 @@ fn recently_played(app: &mut App, ui: &mut egui::Ui, title: &str) {
     let history = match app.home.recently_played.clone() {
         Loadable::Loaded(history) => history,
         Loadable::Loading | Loadable::NotLoaded => {
-            widgets::shelf(ui, &palette, "recent", title, |ui| {
+            widgets::shelf(ui, &palette, app.locale, "recent", title, |ui| {
                 widgets::skeleton_cards(ui, &palette, app.locale, 7, false)
             });
             return;
         }
         Loadable::Failed(message) => {
-            widgets::shelf(ui, &palette, "recent", title, |ui| {
+            widgets::shelf(ui, &palette, app.locale, "recent", title, |ui| {
                 widgets::error_row(ui, app, &message, Some(Page::Home));
             });
             return;
@@ -683,7 +683,7 @@ fn recently_played(app: &mut App, ui: &mut egui::Ui, title: &str) {
     if tracks.is_empty() {
         return;
     }
-    widgets::shelf(ui, &palette, "recent", title, |ui| {
+    widgets::shelf(ui, &palette, app.locale, "recent", title, |ui| {
         for entry in &tracks {
             let track = &entry.track;
             let card_art = app.art_px(widgets::CARD_ART);
@@ -807,9 +807,15 @@ fn podcasts(app: &mut App, ui: &mut egui::Ui, title: &str) {
     if episodes.is_empty() {
         return;
     }
-    widgets::shelf(ui, &palette, "podcasts", title, |ui| {
+    widgets::shelf(ui, &palette, app.locale, "podcasts", title, |ui| {
         for (show, episode, reason) in &episodes {
+            // Only the podcast's paying subscribers can play it (#1361).
+            let locked = app.is_subscriber_only(&episode.uri);
             let subtitle = match reason {
+                _ if locked => {
+                    // Translators: {show} is the podcast's name.
+                    gettext(app.locale, "Subscribers only • {show}").replace("{show}", &show.name)
+                }
                 EpisodeReason::Continue { left_ms } => {
                     // Translators: {time} is the time left in an episode, such as 12 min; {show} is the podcast's name.
                     gettext(app.locale, "{time} left • {show}")
@@ -832,7 +838,10 @@ fn podcasts(app: &mut App, ui: &mut egui::Ui, title: &str) {
                     .or_else(|| pick_image(&show.images, card_art)),
                 &episode.name,
                 &subtitle,
-                widgets::CardCover::square(false),
+                widgets::CardCover {
+                    playable: !locked,
+                    ..widgets::CardCover::square(false)
+                },
             );
             if card.play {
                 app.actions.push(Action::PlayEpisode {
@@ -863,13 +872,13 @@ fn top_artists(app: &mut App, ui: &mut egui::Ui, title: &str) {
     let artists = match app.home.top_artists.clone() {
         Loadable::Loaded(artists) => artists,
         Loadable::Loading | Loadable::NotLoaded => {
-            widgets::shelf(ui, &palette, "top-artists", title, |ui| {
+            widgets::shelf(ui, &palette, app.locale, "top-artists", title, |ui| {
                 widgets::skeleton_cards(ui, &palette, app.locale, 7, true)
             });
             return;
         }
         Loadable::Failed(message) => {
-            widgets::shelf(ui, &palette, "top-artists", title, |ui| {
+            widgets::shelf(ui, &palette, app.locale, "top-artists", title, |ui| {
                 widgets::error_row(ui, app, &message, Some(Page::Home));
             });
             return;
@@ -878,7 +887,7 @@ fn top_artists(app: &mut App, ui: &mut egui::Ui, title: &str) {
     if artists.is_empty() {
         return;
     }
-    widgets::shelf(ui, &palette, "top-artists", title, |ui| {
+    widgets::shelf(ui, &palette, app.locale, "top-artists", title, |ui| {
         for artist in &artists {
             let context_here = app.playing_context_uri().as_deref() == Some(artist.uri.as_str());
             let playing_here = context_here && app.believed_playing();

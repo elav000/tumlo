@@ -8,7 +8,11 @@ use crate::i18n::{Locale, gettext, ngettext};
 use crate::model::{Action, DiscographyFilter, Loadable, Page, RowContext};
 use crate::theme::{self, Icon};
 
-use super::collection::{HeroArt, detail_hero, hero_images};
+use super::collection::{
+    Actions, Hero, HeroArt, Table, ViewOptions, actions_row, detail_hero, disabled_actions_row,
+    hero, hero_images, liked_row, prepare_table_view, remember_table_items, songs_and_duration,
+    table, table_items_hit, total_duration,
+};
 use super::widgets::{self, TrackRow};
 
 /// Draws the artist page and keeps discography loading placeholders in place.
@@ -436,7 +440,8 @@ pub fn liked_songs(app: &mut App, ui: &mut egui::Ui, id: &str) {
     };
     let mut byline = Vec::new();
     if !artist_name.is_empty() {
-        byline.push((artist_name, Some(Page::Artist(id.to_string()))));
+        let open = crate::provider::spotify_artist_action(id, artist_name.clone());
+        byline.push((artist_name, Some(open)));
     }
     // More of them may be waiting in the songs not loaded yet.
     if app.liked_songs_counted() {
@@ -460,7 +465,9 @@ pub fn liked_songs(app: &mut App, ui: &mut egui::Ui, id: &str) {
             kind: gettext(locale, "Liked Songs"),
             title: &liked_title,
             description: None,
+            biography_id: None,
             byline,
+            origin: None,
             byline_tooltip: None,
             avatar: None,
             round: artist.as_ref().is_some_and(|a| !a.images.is_empty()),
@@ -577,7 +584,7 @@ fn artist_liked_count_label(locale: Locale, count: usize) -> String {
         "You've liked {count} songs",
         n,
     )
-    .replace("{count}", &util::format_count(count as u64))
+    .replace("{count}", &crate::util::format_count(count as u64))
 }
 
 /// The way to the artist's liked songs. `count` is `None` while more of them
@@ -766,7 +773,7 @@ fn artist_hero(app: &mut App, ui: &mut egui::Ui, artist: &Artist, preview: Optio
         false,
         HeroArt::of(app),
     );
-    detail_hero(app, ui, &header, images);
+    detail_hero(app, ui, &header, images, None);
 }
 
 /// Monthly listeners, which Spotify's playback session reads with the

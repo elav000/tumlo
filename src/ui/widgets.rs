@@ -2115,6 +2115,7 @@ pub fn provider_track_row_with_layout(
             show_album: layout.show_album,
             added_at: None,
             added_by: None,
+            added_by_id: None,
             show_added_by: false,
             show_plays: false,
             compact: layout.compact,
@@ -2307,6 +2308,13 @@ fn track_row_contents(
     // Without a spinner its id stays taken all the same (`slots`), as do
     // the Like and More cells'.
     ui.skip_ahead_auto_ids(slots - usize::from(spinner_slot && look.pending));
+    // A song that cannot play fades in every cell. A removed song keeps its
+    // cover, album and dates but loses its title, so dimming the title alone
+    // left the row looking playable.
+    let opacity = ui.opacity();
+    if row_faded(&row, &look) {
+        ui.multiply_opacity(UNAVAILABLE_ROW_OPACITY);
+    }
     let mut x = rect.left() + 8.0;
 
     // Number / play.
@@ -2366,7 +2374,7 @@ fn track_row_contents(
             pos2(x, rect.top()),
             pos2(x + cols.added_by - 12.0, rect.bottom()),
         );
-        added_by_cell(ui, &palette, &row, cell);
+        added_by_cell(ui, app, &palette, &row, cell);
         x += cols.added_by;
     }
     // Date added.
@@ -2425,6 +2433,7 @@ fn track_row_contents(
         let id = ids.button_in_child();
         more_cell(ui, app, &row, &look, cell, menu_id, id);
     }
+    ui.set_opacity(opacity);
 
     // Row interactions. The cell that holds the play control: the number
     // column when there is one, the cover when there is not.
@@ -2450,6 +2459,12 @@ pub(crate) struct RowLook {
     pub pending: bool,
     pub playing: bool,
     pub hovered: bool,
+}
+
+/// Whether a song row fades in every cell: its song cannot play, or a
+/// playlist left out the details that would say whether it can.
+pub(crate) fn row_faded(row: &TrackRow<'_>, look: &RowLook) -> bool {
+    look.unavailable || incomplete_playlist_track(row.context, row.item)
 }
 
 /// What a song row at `rect`, sensing with `response`, shows about playback.
@@ -2570,11 +2585,20 @@ pub(crate) fn set_row_drag(
         return;
     }
     let items = dragged_items(row.item, row.picked, row.picked_songs);
+    // The rows' positions travel with them, so dropped back between
+    // their own playlist's rows they move instead of adding copies.
     let source_playlist = match row.context {
         RowContext::Context {
             editable_playlist: Some((id, _)),
             ..
-        } => Some(id.clone()),
+        } => Some((
+            id.clone(),
+            if row.picked && !row.picked_songs.is_empty() {
+                row.picked_positions.to_vec()
+            } else {
+                row.position.into_iter().collect()
+            },
+        )),
         _ => None,
     };
     // Keep the source index for moves within an editable playlist, or
@@ -2602,6 +2626,7 @@ pub(crate) fn set_row_drag(
             items,
             from,
             source_playlist,
+            from_queue: matches!(row.context, RowContext::Queue),
         },
     );
 }
@@ -2663,7 +2688,7 @@ pub(crate) fn cover_cell(
     spinner: Option<egui::Id>,
 ) {
     let palette = app.palette;
-    let size = if row.compact { 36.0 } else { COVER_SIZE };
+    let size = row_cover_size(row.compact);
     let cover_rect = Rect::from_center_size(
         pos2(cell.left() + size / 2.0 + 2.0, cell.center().y),
         Vec2::splat(size),
@@ -2720,10 +2745,8 @@ fn inline_added(line: &mut Line<'_>, palette: &Palette, locale: Locale, added: &
     let now = jiff::Timestamp::now();
     let label = util::format_relative_date(locale, added, now);
     line.text(&label, theme::regular(12.0), palette.secondary);
-    if util::is_relative_date(added, now) {
-        line.ui()
-            .ctx()
-            .request_repaint_after(std::time::Duration::from_secs(1));
+    if let Some(wait) = util::relative_date_refresh_after(added, now) {
+        line.ui().ctx().request_repaint_after(wait);
     }
 }
 
@@ -2749,9 +2772,8 @@ pub(crate) fn title_cell(
     let palette = app.palette;
     let locale = app.locale;
     let row_height = title_rect.height();
-    let title_color = if look.unavailable {
-        palette.dim
-    } else if look.is_current {
+    // An unplayable row is already faded whole.
+    let title_color = if look.is_current {
         palette.accent
     } else {
         palette.text
@@ -2905,17 +2927,35 @@ pub(crate) fn album_cell(
     let clip = ui.clip_rect();
     ui.set_clip_rect(album_rect.intersect(clip));
     let spacing = ui.spacing().item_spacing.x;
-    album_link(&mut Line::new(ui, id, album_rect, spacing), app, row, look);
+    let response = album_link(&mut Line::new(ui, id, album_rect, spacing), app, row, look);
+    if let Some(response) = response
+        && let PlayableItem::Track(track) = row.item
+        && let Some(album) = &track.album
+        && !album.id.is_empty()
+    {
+        set_album_drag(
+            ui.ctx(),
+            &response,
+            &album.uri,
+            &album.name,
+            pick_image(&album.images, 64),
+        );
+    }
     ui.set_clip_rect(clip);
 }
 
 /// The link to the song's album, where `ui` puts it.
-fn album_link(ui: &mut impl Flow, app: &mut App, row: &TrackRow<'_>, look: &RowLook) {
+fn album_link(
+    ui: &mut impl Flow,
+    app: &mut App,
+    row: &TrackRow<'_>,
+    look: &RowLook,
+) -> Option<egui::Response> {
     let PlayableItem::Track(track) = row.item else {
-        return;
+        return None;
     };
     let Some(album) = &track.album else {
-        return;
+        return None;
     };
     let palette = app.palette;
     let subtitle_color = if look.hovered {
@@ -2923,21 +2963,37 @@ fn album_link(ui: &mut impl Flow, app: &mut App, row: &TrackRow<'_>, look: &RowL
     } else {
         palette.secondary
     };
-    let response = ui.link(&album.name, theme::regular(13.0), subtitle_color);
+    let response = ui.draggable_link(&album.name, theme::regular(13.0), subtitle_color);
     if response.clicked() && !album.id.is_empty() {
         app.actions
             .push(Action::Open(Page::Album(album.id.clone())));
     }
+    Some(response)
 }
 
 /// The cell naming who added the song.
-pub(crate) fn added_by_cell(ui: &Ui, palette: &Palette, row: &TrackRow<'_>, cell: Rect) {
+pub(crate) fn added_by_cell(ui: &Ui, app: &App, palette: &Palette, row: &TrackRow<'_>, cell: Rect) {
     if let Some(adder) = row.added_by {
+        let rtl = crate::bidi::is_rtl(adder);
+        let room = adder_avatar_size(cell, adder);
+        let picture = adder_avatar(app, row.added_by_id).filter(|_| room.is_some());
+        let (left, right) = adder_text_span(cell, rtl, room);
+        if room.is_some() {
+            paint_cover(
+                ui,
+                palette,
+                picture,
+                adder_avatar_rect(cell, rtl, ADDER_AVATAR),
+                ADDER_AVATAR / 2.0,
+                Icon::User,
+                Some(app.backend.art()),
+            );
+        }
         let clipped = ui.painter().with_clip_rect(cell.intersect(ui.clip_rect()));
         crate::bidi::paint_line(
             &clipped,
-            cell.left(),
-            cell.right(),
+            left,
+            right,
             cell.center().y,
             adder,
             theme::regular(13.0),
@@ -2964,10 +3020,9 @@ pub(crate) fn added_cell(ui: &Ui, app: &App, row: &TrackRow<'_>, cell: Rect) {
             app.palette.secondary,
         );
         // Relative labels cross a boundary while the table is idle, so
-        // keep the visible value in step with the clock.
-        if util::is_relative_date(added, now) {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_secs(1));
+        // wake at the next boundary rather than every second.
+        if let Some(wait) = util::relative_date_refresh_after(added, now) {
+            ui.ctx().request_repaint_after(wait);
         }
     }
 }
@@ -3749,7 +3804,10 @@ fn shelf_cards(
     let shelf = crate::autoscroll::show(
         ui,
         id,
-        egui::ScrollArea::horizontal(),
+        egui::ScrollArea::horizontal()
+            .auto_shrink([false, true])
+            .scroll_source(egui::scroll_area::ScrollSource::ALL)
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden),
         egui::Vec2b::new(true, false),
         |ui| {
             // An arrow's page glides like a wheel turn, within this shelf.

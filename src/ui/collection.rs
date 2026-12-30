@@ -411,6 +411,7 @@ pub(super) fn detail_hero(
     ui: &mut egui::Ui,
     header: &crate::provider::detail::ProviderDetailHeader,
     images: HeroImages<'_>,
+    album_uri: Option<&str>,
 ) {
     let mut byline: Vec<_> = header
         .artists
@@ -441,6 +442,7 @@ pub(super) fn detail_hero(
         ui,
         Hero {
             images,
+            album_uri,
             liked: false,
             kind: Cow::Borrowed(&header.kind),
             title: &header.title,
@@ -751,55 +753,6 @@ pub struct Table<'a> {
     /// Play the rows on screen rather than the Spotify context, even
     /// unsorted: some of the context's songs are hidden here (#779).
     pub plays_shown_rows: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DiscTableRow {
-    Heading(u32),
-    Track(usize),
-}
-
-fn sectioned_disc_rows(discs: &[Option<Option<u32>>]) -> Option<Vec<DiscTableRow>> {
-    if !crate::provider::has_multiple_discs(discs.iter().filter_map(|disc| *disc)) {
-        return None;
-    }
-    let mut rows = Vec::with_capacity(discs.len() + 2);
-    let mut previous = None;
-    for (row, disc) in discs.iter().enumerate() {
-        if let Some(disc) = disc.map(crate::provider::album_disc)
-            && previous != Some(disc)
-        {
-            rows.push(DiscTableRow::Heading(disc));
-            previous = Some(disc);
-        }
-        rows.push(DiscTableRow::Track(row));
-    }
-    Some(rows)
-}
-
-fn playable_disc(item: &PlayableItem) -> Option<u32> {
-    match item {
-        PlayableItem::Track(track) => track.disc_number,
-        PlayableItem::Episode(_) => None,
-    }
-}
-
-fn playable_track_number(item: &PlayableItem) -> Option<usize> {
-    match item {
-        PlayableItem::Track(track) => track.track_number.map(|number| number as usize),
-        PlayableItem::Episode(_) => None,
-    }
-}
-
-fn disc_heading(ui: &mut egui::Ui, palette: &Palette, locale: Locale, disc: u32, height: f32) {
-    ui.allocate_ui_with_layout(
-        vec2(ui.available_width(), height),
-        Layout::left_to_right(Align::Center),
-        |ui| {
-            ui.add_space(12.0);
-            theme::section_title(ui, palette, &format!("{} {disc}", gettext(locale, "Disc")));
-        },
-    );
 }
 
 /// The server's row space, including unloaded and unavailable entries.
@@ -1360,7 +1313,13 @@ struct SongRowsView<'t, 'a> {
     thin: bool,
     /// How many songs' rows there are, loaded or not.
     rows: usize,
-    disc_rows: Option<&'t [DiscTableRow]>,
+    /// Whether the songs show in the album's own order, numbered as
+    /// Spotify numbers them.
+    album_order: bool,
+    /// Where each disc starts, as `(row, disc)` (`disc_headers`).
+    discs: &'t [(usize, u32)],
+    /// The table rows the disc headings take, in order.
+    header_slots: &'t [usize],
     /// Where the table's rows run across.
     x_range: egui::Rangef,
     clip: Rect,
@@ -1373,21 +1332,19 @@ struct SongRowsView<'t, 'a> {
 }
 
 impl<'t> SongRowsView<'t, '_> {
-    fn display_row(&self, row: usize) -> usize {
-        self.disc_rows
-            .and_then(|rows| {
-                rows.iter()
-                    .position(|entry| *entry == DiscTableRow::Track(row))
-            })
-            .unwrap_or(row)
+    /// What the table's row `slot` shows: a song's row, or the number of
+    /// the disc it heads.
+    fn slot(&self, slot: usize) -> Result<usize, u32> {
+        match self.header_slots.binary_search(&slot) {
+            Ok(heading) => Err(self.discs[heading].1),
+            Err(before) => Ok(slot - before),
+        }
     }
 
-    fn track_at(&self, display_row: usize) -> Option<usize> {
-        match self.disc_rows.and_then(|rows| rows.get(display_row)) {
-            Some(DiscTableRow::Heading(_)) => None,
-            Some(DiscTableRow::Track(row)) => Some(*row),
-            None => Some(display_row),
-        }
+    /// The songs' rows among the table's rows `slots`.
+    fn rows_in(&self, slots: std::ops::Range<usize>) -> std::ops::Range<usize> {
+        let row = |slot: usize| slot - self.header_slots.partition_point(|heading| *heading < slot);
+        row(slots.start)..row(slots.end)
     }
 
     /// Whether `row` is a loaded slot that holds nothing Spotify can play.
@@ -1429,7 +1386,7 @@ impl<'t> SongRowsView<'t, '_> {
         let (item, added_at, adder) = &self.table.items[drawn.index];
         TrackRow {
             index: drawn.track_index,
-            number: drawn.number,
+            number: Some(drawn.number),
             item,
             context: self.context,
             show_cover: self.show_cover,
@@ -1457,7 +1414,7 @@ struct DrawnRow {
     index: usize,
     /// Its index in what it plays.
     track_index: usize,
-    number: Option<usize>,
+    number: usize,
     shift: f32,
     look: widgets::RowLook,
     response: egui::Response,
@@ -1521,11 +1478,11 @@ impl SongRows<'_, '_> {
 
     /// Starts row `row`, its first cell drawn in `ui`: the placeholder of a
     /// row without a song, or the row's widget and fill.
-    fn begin_row(&mut self, ui: &mut egui::Ui, display_row: usize, y_range: egui::Rangef) {
+    fn begin_row(&mut self, ui: &mut egui::Ui, row: usize, y_range: egui::Rangef) {
         let view = self.view;
         let palette = self.app.palette;
         let locale = self.app.locale;
-        self.last_row = Some(display_row);
+        self.last_row = Some(row);
         let rect = Rect::from_x_y_ranges(view.x_range, y_range);
         let clip = rect.intersect(view.clip);
         // A placeholder lays itself out across the row; a song row only
@@ -1534,19 +1491,11 @@ impl SongRows<'_, '_> {
             let mut row_ui = ui.new_child(
                 egui::UiBuilder::new()
                     .max_rect(rect)
-                    .id_salt(("song-row", display_row))
+                    .id_salt(("song-row", row))
                     .layout(Layout::left_to_right(Align::Center)),
             );
             row_ui.set_clip_rect(clip);
             row_ui
-        };
-        let Some(row) = view.track_at(display_row) else {
-            if let Some(DiscTableRow::Heading(disc)) =
-                view.disc_rows.and_then(|rows| rows.get(display_row))
-            {
-                disc_heading(&mut row_child(ui), &palette, locale, *disc, rect.height());
-            }
-            return;
         };
         let table = view.table;
         let Some(index) = (view.item_index)(row) else {
@@ -1605,12 +1554,15 @@ impl SongRows<'_, '_> {
             },
             crate::motion::seconds(ui.ctx(), 0.12),
         );
-        let number = if view.disc_rows.is_some() {
-            playable_track_number(item)
-        } else if view.sort.is_some() {
-            Some(row + 1)
+        let number = if view.sort.is_some() {
+            row + 1
+        } else if view.album_order
+            && let PlayableItem::Track(track) = item
+            && let Some(number) = track.track_number.filter(|number| *number > 0)
+        {
+            number as usize
         } else {
-            Some(actual_index + 1)
+            actual_index + 1
         };
         let track_index = view.track_index(row, index);
         let Some((_, response)) = self.response.take().filter(|(of, _)| *of == row) else {
@@ -1655,48 +1607,57 @@ impl SongRows<'_, '_> {
 // song in it, and a heading answers as a row that holds no song.
 impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
     fn row_count(&self) -> usize {
-        self.view
-            .disc_rows
-            .map_or(self.view.rows, <[DiscTableRow]>::len)
+        self.view.rows + self.view.discs.len()
     }
 
-    fn row_key(&self, row: usize) -> u64 {
-        self.view
-            .track_at(row)
-            .map_or_else(|| u64::MAX - row as u64, |row| self.view.key(row))
+    fn row_key(&self, slot: usize) -> u64 {
+        use std::hash::{Hash, Hasher};
+        match self.view.slot(slot) {
+            Ok(row) => self.view.key(row),
+            Err(disc) => {
+                let mut hasher = std::hash::DefaultHasher::new();
+                ("disc-heading", disc).hash(&mut hasher);
+                hasher.finish()
+            }
+        }
     }
 
-    fn row_label(&self, row: usize) -> Option<String> {
-        let index = (self.view.item_index)(self.view.track_at(row)?)?;
+    fn row_label(&self, slot: usize) -> Option<String> {
+        let row = match self.view.slot(slot) {
+            Ok(row) => row,
+            Err(disc) => return Some(disc_label(self.app.locale, disc)),
+        };
+        let index = (self.view.item_index)(row)?;
         let item = &self.view.table.items[index].0;
         (!item.uri().is_empty()).then(|| widgets::row_label(self.app.locale, item))
     }
 
-    /// A song row is a button that plays its song.
-    fn row_enabled(&self, row: usize) -> bool {
-        self.view.track_at(row).is_some()
+    /// A song row is a button that plays its song; a disc's is its heading.
+    fn row_role(&self, slot: usize) -> egui::Role {
+        match self.view.slot(slot) {
+            Ok(_) => egui::Role::Button,
+            Err(_) => egui::Role::Heading,
+        }
     }
 
-    fn row_role(&self, row: usize) -> egui::Role {
-        if self.view.track_at(row).is_some() {
-            egui::Role::Button
-        } else {
-            egui::Role::Heading
-        }
+    /// A disc's heading takes no clicks or picks, and the arrow keys and
+    /// Select All pass it by.
+    fn row_enabled(&self, slot: usize) -> bool {
+        self.view.slot(slot).is_ok()
     }
 
     /// A song that cannot play reads disabled to screen readers, and its
     /// row stays as usable as any other: picked, dragged, its menu opened.
-    fn row_reads_disabled(&self, row: usize) -> bool {
-        self.view
-            .track_at(row)
-            .and_then(self.view.item_index)
-            .is_some_and(|index| !self.app.row_playable(&self.view.table.items[index].0))
+    fn row_reads_disabled(&self, slot: usize) -> bool {
+        self.view.slot(slot).is_ok_and(|row| {
+            (self.view.item_index)(row)
+                .is_some_and(|index| !self.app.row_playable(&self.view.table.items[index].0))
+        })
     }
 
     /// The table senses the row; its first cell reads the response.
-    fn row_response(&mut self, row: usize, response: &egui::Response) {
-        let Some(row) = self.view.track_at(row) else {
+    fn row_response(&mut self, slot: usize, response: &egui::Response) {
+        let Ok(row) = self.view.slot(slot) else {
             return;
         };
         if self.pending_focus == Some(row) {
@@ -1724,15 +1685,15 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
     }
 
     /// App keeps the pick; the table shows it (`Table::app_selection`).
-    fn is_selected(&self, row: usize) -> bool {
+    fn is_selected(&self, slot: usize) -> bool {
         self.view
-            .track_at(row)
-            .is_some_and(|row| self.view.picked.contains(&row))
+            .slot(slot)
+            .is_ok_and(|row| self.view.picked.contains(&row))
     }
 
     fn is_current(&self, slot: usize) -> bool {
         let view = self.view;
-        let Some(row) = view.track_at(row) else {
+        let Ok(row) = view.slot(slot) else {
             return false;
         };
         let Some(index) = (view.item_index)(row) else {
@@ -1749,11 +1710,19 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
 
     fn prefetch(&mut self, rows: &fastframe_ui::TablePrefetch) {
         let view = self.view;
-        // The first row on screen the loaded windows do not cover.
-        if let Some(row) = rows
-            .visible
-            .clone()
-            .filter_map(|row| view.track_at(row))
+        if view.finite.is_some() && view.table.page == Page::LikedSongs {
+            // The rows on screen first, then the ones about to be, so a
+            // scroll through the list seldom meets a row still loading.
+            let wants = |row: &usize| self.app.wants_liked_row(*row as u32);
+            self.missing = rows
+                .visible
+                .clone()
+                .find(wants)
+                .or_else(|| rows.rows.clone().find(wants))
+                .map(|row| row as u32);
+        } else if let Some(row) = view
+            // The first row on screen the loaded windows do not cover.
+            .rows_in(rows.visible.clone())
             .find(|&row| (view.item_index)(row).is_none() && !view.unavailable(row))
         {
             self.missing = Some(row as u32);
@@ -1862,11 +1831,17 @@ impl fastframe_ui::TableDelegate for SongRows<'_, '_> {
 
     fn cell(&mut self, ui: &mut egui::Ui, cell: &fastframe_ui::TableCell<'_>) {
         let view = self.view;
-        let Some(drawn) = self
-            .drawn
-            .last()
-            .filter(|drawn| Some(drawn.row) == view.track_at(cell.row))
-        else {
+        let row = match view.slot(cell.row) {
+            Ok(row) => row,
+            Err(disc) => {
+                self.disc_cell(ui, cell, disc);
+                return;
+            }
+        };
+        if self.last_row != Some(row) {
+            self.begin_row(ui, row, cell.rect.y_range());
+        }
+        let Some(drawn) = self.drawn.last().filter(|drawn| drawn.row == row) else {
             // A placeholder row, drawn across the row by its first cell.
             return;
         };
@@ -2052,17 +2027,42 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
             entry.visible.get(row).copied()
         }
     };
-    let disc_rows = (matches!(table.page, Page::Album(_)) && sort.is_none() && needle.is_empty())
-        .then(|| {
-            (0..rows)
-                .map(|row| {
-                    item_index(row)
-                        .and_then(|index| table.items.get(index))
-                        .map(|(item, _, _)| playable_disc(item))
-                })
-                .collect::<Vec<_>>()
-        })
-        .and_then(|discs| sectioned_disc_rows(&discs));
+    // An album in its own order numbers songs as Spotify does, within their
+    // disc, and an album on more than one disc heads each disc's songs. A
+    // heading is a row of the table of its own, between the songs; the
+    // songs keep their rows, which the pick and the keys go by.
+    let album_order = matches!(table.page, Page::Album(_)) && sort.is_none() && needle.is_empty();
+    let discs = if album_order {
+        disc_headers(table.items, rows, &item_index)
+    } else {
+        Vec::new()
+    };
+    let header_slots: Vec<usize> = discs
+        .iter()
+        .enumerate()
+        .map(|(before, (row, _))| row + before)
+        .collect();
+    let headers_through = |row: usize| discs.partition_point(|(start, _)| *start <= row);
+    let slot_of = |row: usize| row + headers_through(row);
+    // A long album learns its discs as its windows load, so a heading can
+    // arrive above the songs on screen. The page scrolls by its height, after
+    // the table, so they stay put.
+    let anchor = ui.make_persistent_id(("disc-headings", &table.page));
+    let arrived = album_order
+        .then(|| ui.data(|data| data.get_temp::<(usize, usize)>(anchor)))
+        .flatten()
+        .map(|(row, before)| headers_through(row) as f32 - before as f32)
+        .filter(|arrived| *arrived != 0.0);
+    let scrolled = ui.clip_rect().top() - list_top;
+    ui.data_mut(|data| {
+        if album_order && scrolled > 0.0 {
+            let slot = (scrolled / row_height) as usize;
+            let row = slot.saturating_sub(header_slots.partition_point(|header| *header <= slot));
+            data.insert_temp(anchor, (row, headers_through(row)));
+        } else {
+            data.remove::<(usize, usize)>(anchor);
+        }
+    });
     app.keep_picked_rows_for(&table.page, &view);
     // The row the table scrolls the page to this frame.
     let mut scroll_to = None;
@@ -2125,7 +2125,9 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
                 .position(|column| column.key() == column::ADDED),
             thin,
             rows,
-            disc_rows: disc_rows.as_deref(),
+            album_order,
+            discs: &discs,
+            header_slots: &header_slots,
             x_range: ui.available_rect_before_wrap().x_range(),
             clip: ui.clip_rect(),
             move_slot,
@@ -2186,9 +2188,9 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
             .reorder_columns(true)
             .style(&style);
         if let Some(row) = arrowed {
-            song_table = song_table.scroll_to_row(row_view.display_row(row), None);
+            song_table = song_table.scroll_to_row(slot_of(row), None);
         } else if let Some((row, align)) = scroll_to {
-            song_table = song_table.scroll_to_row(row_view.display_row(row), align);
+            song_table = song_table.scroll_to_row(slot_of(row), align);
         }
         // Spotifast's chip rides the pointer (`widgets::drag_ghost`); the
         // table draws no ghost frame around the nothing its rows paint.
@@ -2203,8 +2205,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
         } = song_rows;
         missing = first_missing;
         if show_cover {
-            let cover_index = |display| row_view.track_at(display).and_then(&item_index);
-            prefetch_covers(ui, app, rows_id, near, &cover_index, table.items);
+            prefetch_covers(ui, app, rows_id, near, &item_index, table.items);
         }
         if retry {
             app.actions.push(Action::RetryWindow(table.page.clone()));
@@ -2294,11 +2295,7 @@ fn table_contents(app: &mut App, ui: &mut egui::Ui, table: Table<'_>) {
             // next frame builds it and it takes the focus (`row_response`).
             ui.data_mut(|data| data.insert_temp(pending_focus_id, next));
             if let Some(shown) = &table_shown {
-                let display = disc_rows.as_ref().and_then(|rows| {
-                    rows.iter()
-                        .position(|entry| *entry == DiscTableRow::Track(next))
-                });
-                shown.scroll_to_row(ui, display.unwrap_or(next), None);
+                shown.scroll_to_row(ui, slot_of(next), None);
             }
         }
         if extend {
@@ -4008,7 +4005,7 @@ fn album_hero(
         true,
         HeroArt::of(app),
     );
-    detail_hero(app, ui, &header, images);
+    detail_hero(app, ui, &header, images, Some(&album.uri));
 }
 
 pub(super) fn liked_row(saved: &crate::api::models::SavedTrack) -> TableItem {
@@ -4427,6 +4424,7 @@ pub fn offline_library(app: &mut App, ui: &mut egui::Ui) {
                 image: header.artwork.as_deref(),
                 ..Default::default()
             },
+            None,
         );
     } else {
         let title = match &page {
@@ -4554,7 +4552,7 @@ pub fn provider(app: &mut App, ui: &mut egui::Ui) {
             image: header.artwork.as_deref(),
             ..Default::default()
         };
-        detail_hero(app, ui, &header, images);
+        detail_hero(app, ui, &header, images, None);
     } else {
         theme::text(ui, title, theme::bold(28.0), app.palette.text);
         ui.add_space(14.0);
@@ -4849,7 +4847,7 @@ fn home_shelf(
         if let Some(error) = &shelf.error {
             widgets::error_row(ui, app, error, Some(Page::Home));
         } else if app.jellyfin.busy {
-            widgets::shelf(ui, &app.palette, id, title, |ui| {
+            widgets::shelf(ui, &app.palette, app.locale, id, title, |ui| {
                 widgets::skeleton_cards(ui, &app.palette, app.locale, 6, false);
             });
         }
@@ -4862,7 +4860,7 @@ fn home_shelf(
         .map(|item| app.jellyfin_library_item(item, kind))
         .collect();
     let palette = app.palette;
-    widgets::shelf(ui, &palette, id, title, |ui| {
+    widgets::shelf(ui, &palette, app.locale, id, title, |ui| {
         for card in &cards {
             super::library::item_card(app, ui, card);
         }
@@ -4885,7 +4883,7 @@ pub(crate) fn combined_jellyfin_home_shelf(
     let palette = app.palette;
     if shelf.items.is_empty() {
         if let Some(error) = &shelf.error {
-            widgets::shelf(ui, &palette, id, title, |ui| {
+            widgets::shelf(ui, &palette, app.locale, id, title, |ui| {
                 widgets::error_row(ui, app, error, None);
             });
         }
@@ -4897,7 +4895,7 @@ pub(crate) fn combined_jellyfin_home_shelf(
         .take(CARDS)
         .map(|item| app.jellyfin_home_item(source, item, kind))
         .collect();
-    widgets::shelf(ui, &palette, id, title, |ui| {
+    widgets::shelf(ui, &palette, app.locale, id, title, |ui| {
         for card in &cards {
             super::library::item_card(app, ui, card);
         }
@@ -4923,7 +4921,7 @@ pub(crate) fn combined_jellyfin_library_shelf(
         .map(|library| app.jellyfin_home_library_item(source, library))
         .collect();
     let palette = app.palette;
-    widgets::shelf(ui, &palette, id, title, |ui| {
+    widgets::shelf(ui, &palette, app.locale, id, title, |ui| {
         for card in &cards {
             super::library::item_card(app, ui, card);
         }
@@ -5046,11 +5044,7 @@ pub(crate) fn provider_tracks(
         let disc = crate::provider::album_disc(row.track.disc_number);
         if sectioned && previous_disc != Some(disc) {
             ui.add_space(8.0);
-            theme::section_title(
-                ui,
-                &app.palette,
-                &format!("{} {disc}", gettext(app.locale, "Disc")),
-            );
+            theme::section_title(ui, &app.palette, &disc_label(app.locale, disc));
             previous_disc = Some(disc);
         }
         widgets::provider_track_row(ui, app, &row.track, row.index, &row.actions);
@@ -5100,20 +5094,15 @@ mod tests {
 
     #[test]
     fn album_disc_sections_preserve_track_order_and_hide_for_one_disc() {
+        let mut single = disc_tracks(&[(1, 1), (1, 2), (0, 3)]);
+        if let PlayableItem::Track(track) = &mut single[0].0 {
+            track.disc_number = None;
+        }
+        assert!(disc_headers(&single, single.len(), &Some).is_empty());
+        let multiple = disc_tracks(&[(1, 1), (1, 2), (2, 1), (2, 2)]);
         assert_eq!(
-            sectioned_disc_rows(&[Some(None), Some(Some(1)), Some(Some(0))]),
-            None
-        );
-        assert_eq!(
-            sectioned_disc_rows(&[Some(Some(1)), Some(Some(1)), Some(Some(2)), Some(Some(2)),]),
-            Some(vec![
-                DiscTableRow::Heading(1),
-                DiscTableRow::Track(0),
-                DiscTableRow::Track(1),
-                DiscTableRow::Heading(2),
-                DiscTableRow::Track(2),
-                DiscTableRow::Track(3),
-            ])
+            disc_headers(&multiple, multiple.len(), &Some),
+            vec![(0, 1), (2, 2)]
         );
     }
 

@@ -27,6 +27,14 @@ Leap 16 on amd64 and arm64, and Arch on amd64, including the GUI libraries
 loaded at runtime. They do not exercise desktop rendering or
 Spotify playback. Release checks run after the packages are attached.
 
+A prerelease tag such as `v1.2.3-beta.1` runs the same workflows from the same
+`native-packages.yaml`. Its GitHub release is marked a prerelease and carries
+no AppImage. Its DEB, RPM and Arch packages are attached to it and published
+to the beta channel of those repositories alone (`plenty-beta`, under
+`apt/beta`, `rpm/beta` and `arch/beta`), which stable releases also update.
+The stable repositories, the AUR, Homebrew, Flathub and this website never
+carry a prerelease.
+
 On main, after 0.8.0, Linux launcher and icon filenames use Tumlo, as does
 the application's window identity. Historical release fixtures retain their
 original matching filenames and window class because their binaries are

@@ -123,21 +123,6 @@ jobs:
           path: target/${{ matrix.target }}/release/spotifast.exe
           if-no-files-found: error
 
-      - name: Package
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          name="spotifast-${GITHUB_REF_NAME}-${{ matrix.target }}"
-          mkdir -p "dist/$name"
-          cp "target/${{ matrix.target }}/release/spotifast" "dist/$name/"
-          cp README.md LICENSE "dist/$name/"
-          cp packaging/spotifast-portable.txt "dist/$name/"
-          # Desktop integration for package builds and hand-installs.
-          cp --parents packaging/applications/tumlo.desktop packaging/icons/tumlo.svg "dist/$name/"
-          cp --parents contrib/omarchy/spotifast.json.tpl contrib/omarchy/spotifast-theme "dist/$name/"
-          cd dist
-          tar czf "$name.tar.gz" "$name"
-
       # The AppImage, from the archive just built and before the release is
       # published: checksums.txt lists it with its .zsync file and the
       # signature covers both, so the app's updater replaces an AppImage

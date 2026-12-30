@@ -511,15 +511,15 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
     let heart_width = if now.is_episode { 0.0 } else { 42.0 };
     let text_left = cover_rect.right() + 12.0;
     let text_width = (region.right() - text_left - heart_width).max(40.0);
-    // What Soloist reports for the song, on a line of its own under the
-    // artist, as Spotify's Lossless is. Without it the two lines stay centred.
-    let format = app.soloist_stream(&now.uri).map(|stream| {
-        let colour = if stream.lossless() {
+    // Show the playback provider's format under the artist. Without a
+    // stream report the two lines stay centred.
+    let format = app.playback_stream(now).map(|stream| {
+        let colour = if stream.lossless {
             palette.accent
         } else {
             palette.secondary
         };
-        let detail = stream_detail(app.locale, stream, app.settings.soloist_normalize);
+        let detail = stream_detail(app.locale, &stream);
         (stream.label(), colour, detail)
     });
     let format_font = theme::medium(12.0);
@@ -560,7 +560,7 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
     text_ui.spacing_mut().item_spacing.y = 2.0;
     // A title with nowhere to go reads as plain text: only a real
     // destination earns the link's underline.
-    let title_response = if now.album_id.is_some() || now.show_id.is_some() {
+    let title_response = if navigation.item.is_some() {
         theme::link(&mut text_ui, &now.title, theme::medium(14.0), palette.text)
     } else {
         theme::text(&mut text_ui, &now.title, theme::medium(14.0), palette.text)
@@ -572,8 +572,12 @@ fn now_playing_block(app: &mut App, ui: &mut egui::Ui, region: Rect, now: Option
     let mut responses = vec![cover_response, title_response];
     text_ui.horizontal_top(|ui| {
         if now.artists.is_empty() {
-            let response = theme::link(ui, &now.subtitle, theme::regular(12.0), palette.secondary)
-                .interact(drag_sense);
+            let response = if navigation.item.is_some() {
+                theme::link(ui, &now.subtitle, theme::regular(12.0), palette.secondary)
+            } else {
+                theme::text(ui, &now.subtitle, theme::regular(12.0), palette.secondary)
+            }
+            .interact(drag_sense);
             if response.clicked() {
                 app.actions.extend(navigation.item.clone());
             }
@@ -1249,57 +1253,6 @@ fn extras(app: &mut App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_
     {
         app.actions.push(Action::ToggleLyricsPanel);
     }
-    // The Listening activity button is the first to go in a narrow window,
-    // so it never crowds the transport.
-    let left = ui.min_rect().left() - ui.spacing().item_spacing.x - (18.0 + theme::ICON_BUTTON_PAD);
-    if left - transport_right >= TRANSPORT_GAP
-        && theme::icon_button(
-            ui,
-            Icon::Users,
-            18.0,
-            if app.show_friends_panel {
-                palette.accent
-            } else {
-                palette.secondary
-            },
-            palette.text,
-            &gettext(app.locale, "Listening activity"),
-        )
-        .clicked()
-    {
-        app.actions.push(Action::ToggleFriendsPanel);
-    }
-    stream_badge(app, ui, now, transport_right);
-}
-
-fn stream_badge(app: &App, ui: &mut egui::Ui, now: Option<&NowPlaying>, transport_right: f32) {
-    let Some(stream) = now.and_then(|now| app.playback_stream(now)) else {
-        return;
-    };
-    let palette = app.palette;
-    let colour = if stream.lossless {
-        palette.accent
-    } else {
-        palette.secondary
-    };
-    let font = theme::semibold(12.0);
-    let galley = ui.painter().layout_no_wrap(stream.label(), font, colour);
-    let padding = vec2(6.0, 2.0);
-    let size = galley.size() + padding * 2.0;
-    let left = ui.min_rect().left() - ui.spacing().item_spacing.x - size.x;
-    if left - transport_right < TRANSPORT_GAP {
-        return;
-    }
-    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    let painter = ui.painter();
-    painter.rect_stroke(
-        rect,
-        4.0,
-        egui::Stroke::new(1.0, colour),
-        egui::StrokeKind::Inside,
-    );
-    painter.galley(rect.min + padding, galley, colour);
-    response.on_hover_text(stream_detail(app.locale, &stream));
 }
 
 fn stream_detail(

@@ -267,7 +267,7 @@ impl ArtLoader {
     /// Whether artwork has finished loading or failed to, or is not art
     /// this loader fetches, so covers further down the list may be asked for.
     pub fn is_settled(&self, url: &str) -> bool {
-        !is_art(url)
+        !is_artwork(url)
             || self.is_coverless(url)
             || matches!(
                 self.inner

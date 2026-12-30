@@ -11,6 +11,9 @@ While Tumlo plays Jellyfin music, other clients on the same server can send it
 Play/Pause, Previous, and Next through Jellyfin’s remote controls. This includes
 dashboards such as PeekBead.
 
+When Jellyfin or Spotify Soloist reports the audio format, it appears under
+the artist in the player bar. Hover over the format for stream details.
+
 ## Build and install
 
 Tumlo does not publish binary releases. Update checks and automatic updates are

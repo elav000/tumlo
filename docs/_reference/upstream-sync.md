@@ -4,11 +4,12 @@ description: Keep the Jellyfin fork current with upstream while preserving clear
 ---
 
 The Jellyfin fork's `main` is based on upstream
-`crmne/spotifast:main` at `f2c2d40a2a9b91ccfce9f9a0b11937ed7f1cee17`.
+`crmne/spotifast:main` at `2463f0208de7d80ff35203d95e1f795bebedb42a`.
 Fork-only commits are rebased on that upstream ancestry, keeping GitHub's
 ahead/behind count meaningful while preserving a linear history. The recovery
-ref for the 2026-12-12 sync is
-`recovery/pre-upstream-2026-12-12-8a8a6a2`. Earlier recovery refs are
+ref for the 2026-12-30 UTC sync is
+`recovery/pre-upstream-2026-12-30-3879670`. Earlier recovery refs are
+`recovery/pre-upstream-2026-12-12-8a8a6a2`,
 `recovery/pre-upstream-2026-12-03-6c11319`,
 `recovery/pre-upstream-2026-11-22-7ed7fba1`,
 `recovery/pre-upstream-2026-11-10-d0fefafc`,
