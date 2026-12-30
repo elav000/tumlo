@@ -102,7 +102,10 @@ python3 -I controller.py publish run --trial
 
 This creates two disposable sibling commits with the same tree as fork main.
 The first seeds the protected target. Only after CI verifies the second may
-it replace the first. Confirm the remote target equals the tested SHA, the
+it replace the first. The controller checks that the trial tree matches main
+and uses `sync-candidate/trial-` branches for policy, scope and Linux tests
+only. Real syncs still require all nine jobs. If a trial fails, inspect its
+refs and clear them with exact leases before starting a fresh run. Confirm the remote target equals the tested SHA, the
 recovery ref equals the first SHA and main is unchanged. Retain those refs
 for inspection. The maintainer removes just the temporary rule and those two
 refs with exact leases after verification. A local trial is not proof of

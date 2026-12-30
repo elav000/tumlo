@@ -52,7 +52,10 @@ def verify_ci(run, jobs, branch, sha):
     require(all(run.get(k) == v for k, v in expected.items()) and
             all((run.get(k) or {}).get('full_name') == REPO for k in ('repository', 'head_repository')),
             'CI did not succeed for this exact candidate')
-    for name in REQUIRED:
+    required = REQUIRED
+    if branch.startswith('sync-candidate/trial-'):
+        required = {'policy', 'scope', 'test (ubuntu-latest)'}
+    for name in required:
         matches = [j for j in jobs if j['name'] == name]
         require(len(matches) == 1 and matches[0]['head_sha'] == sha and
                 matches[0]['status'] == 'completed' and matches[0]['conclusion'] == 'success',
@@ -177,7 +180,8 @@ def prepare(root, trial):
 
 
 def branch(state, index):
-    return f"sync-candidate/{state['old']}-{state['upstream']}-{index}-{state['nonce']}"
+    prefix = 'trial-' if state['target'] == TRIAL else ''
+    return f"sync-candidate/{prefix}{state['old']}-{state['upstream']}-{index}-{state['nonce']}"
 
 
 def load(root, trial):

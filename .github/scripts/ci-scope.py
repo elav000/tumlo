@@ -39,6 +39,9 @@ def scope(event, paths, labels, ref=''):
 
     `paths` is None when the change could not be read, which runs everything.
     """
+    # Only the protected trial replaces a commit with an identical tree.
+    if event == 'push' and ref.startswith('refs/heads/sync-candidate/trial-'):
+        return False, [LINUX]
     if event == 'push' and ref.startswith('refs/heads/sync-candidate/'):
         return True, EVERYTHING
     if paths and all(matches(path, NO_BUILD) and not matches(path, FULL) for path in paths):

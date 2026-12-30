@@ -37,6 +37,16 @@ class Checks(unittest.TestCase):
             with self.subTest(key=key), patch.dict(self.run, {key: value}), self.assertRaises(sync.Stop):
                 self.verify()
 
+    def test_only_trial_accepts_linux_validation(self):
+        self.jobs = [job for job in self.jobs if job['name'] in {'policy', 'scope', 'test (ubuntu-latest)'}]
+        with self.assertRaises(sync.Stop):
+            self.verify()
+        self.branch = self.run['head_branch'] = 'sync-candidate/trial-test'
+        self.verify()
+        self.jobs = [job for job in self.jobs if job['name'] != 'test (ubuntu-latest)']
+        with self.assertRaises(sync.Stop):
+            self.verify()
+
     def test_missing_job(self):
         self.assertIn('docs', sync.REQUIRED)
         self.assertEqual(len(self.jobs), 9)
@@ -194,7 +204,9 @@ class Repositories(unittest.TestCase):
             old = self.tip(sync.TRIAL)
             sync.submit(self.root, True)
             state = json.loads((self.root / 'state.json').read_text())
+            self.assertTrue(sync.branch(state, 0).startswith('sync-candidate/trial-'))
             state['target'] = 'main'
+            self.assertFalse(sync.branch(state, 0).startswith('sync-candidate/trial-'))
             (self.root / 'state.json').write_text(json.dumps(state))
             with self.assertRaises(sync.Stop):
                 sync.publish(self.root, True)

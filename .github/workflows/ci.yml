@@ -37,8 +37,8 @@ jobs:
         if: startsWith(github.ref, 'refs/heads/sync-candidate/')
         shell: bash
         run: |
-          [[ "$GITHUB_REF_NAME" =~ ^sync-candidate/([0-9a-f]{40})-[0-9a-f]{40}-[012]-[0-9a-f]{16}$ ]] || exit 1
-          base=${BASH_REMATCH[1]}
+          [[ "$GITHUB_REF_NAME" =~ ^sync-candidate/(trial-)?([0-9a-f]{40})-[0-9a-f]{40}-[012]-[0-9a-f]{16}$ ]] || exit 1
+          base=${BASH_REMATCH[2]}
           git fetch --no-tags --depth=1 https://github.com/elav000/tumlo.git "$base"
           python3 .github/scripts/check-new-settings.py --base "$base"
       - name: Dependency sources
@@ -355,7 +355,9 @@ jobs:
     timeout-minutes: 15
     # Pull requests and the merge queue check that the docs build; the Docs
     # workflow builds and deploys them from main.
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || startsWith(github.ref, 'refs/heads/sync-candidate/')
+    if: >-
+      github.event_name == 'pull_request' || github.event_name == 'merge_group' ||
+      (startsWith(github.ref, 'refs/heads/sync-candidate/') && !startsWith(github.ref, 'refs/heads/sync-candidate/trial-'))
     steps:
       - uses: actions/checkout@v7
         with:

@@ -252,6 +252,10 @@ class ReviewMediaTest(unittest.TestCase):
 
 
 class CiScopeTest(unittest.TestCase):
+    def test_disposable_trial_runs_linux_only(self):
+        ref = 'refs/heads/sync-candidate/trial-test'
+        self.assertEqual(ci_scope.scope('push', None, set(), ref), (False, [ci_scope.LINUX]))
+
     def test_candidate_scope(self):
         ref = 'refs/heads/sync-candidate/test'
         self.assertEqual(ci_scope.scope('push', ['README.md'], set(), ref), (True, ci_scope.EVERYTHING))
