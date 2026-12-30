@@ -130,9 +130,43 @@ class Repositories(unittest.TestCase):
         doc = self.work / 'docs/_reference/upstream-sync.md'
         doc.parent.mkdir(parents=True, exist_ok=True)
         doc.write_text(f'`crmne/spotifast:main` at `{self.new}`.\n`{sync.recovery(self.old)}`. Earlier recovery refs are\n`recovery/pre-upstream-first`,\n')
+        state = json.loads((self.root / 'state.json').read_text())
+        self.report = self.work / state['report']
+        self.report.parent.mkdir(parents=True, exist_ok=True)
+        self.report.write_text(
+            f'[Compare](https://github.com/crmne/spotifast/compare/{self.base}...{self.new})\n'
+            '## Upstream changes\n\nNew upstream file.\n\n'
+            '## Tumlo integration\n\nNo conflicts.\n')
         git(self.work, 'add', '.')
         git(self.work, 'commit', '-qm', 'baseline')
         return git(self.work, 'rev-parse', 'HEAD')
+
+    def test_report_required_and_bound_to_range(self):
+        self.prepare()
+        original = self.report.read_text()
+        for invalid in [None, original.replace(self.base, self.old),
+                        original.replace('New upstream file.', ''), original.replace('No conflicts.', '')]:
+            with self.subTest(invalid=invalid):
+                if invalid is None:
+                    self.report.unlink()
+                else:
+                    self.report.write_text(invalid)
+                git(self.work, 'add', '.')
+                git(self.work, 'commit', '-qm', 'invalid report')
+                with self.assertRaisesRegex(sync.Stop, 'report'):
+                    sync.submit(self.root, False)
+        self.assertEqual(git(self.fork, 'branch', '--list', 'sync-*'), '')
+
+    def test_second_sync_preserves_same_day_report(self):
+        self.prepare()
+        sync.submit(self.root, False)
+        sync.publish(self.root, False)
+        self.commit('another upstream change')
+        git(self.src, 'push', '-q', str(self.up), 'HEAD:main')
+        other = self.root.parent / 'second'
+        sync.prepare(other, False)
+        next_report = json.loads((other / 'state.json').read_text())['report']
+        self.assertNotEqual(next_report, str(self.report.relative_to(self.work)))
 
     def test_stale_checkout(self):
         candidate = self.prepare()

@@ -14,6 +14,9 @@ dashboards such as PeekBead.
 Download Jellyfin tracks, albums, or playlists from their menus, then switch
 to **Offline** to play them without a connection to your Jellyfin server.
 
+See the [upstream sync reports](docs/upstream-sync/) for new Spotifast features,
+bug fixes and how each update affects Tumlo and Jellyfin.
+
 ## Build and install
 
 Tumlo does not publish binary releases. Update checks and automatic updates are

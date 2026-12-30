@@ -145,6 +145,21 @@ def validate_replay(work, state, sha):
             'Only the exact sync baseline and recovery update are permitted')
 
 
+def validate_report(work, state, sha):
+    path = state['report']
+    changes = git(work, 'diff', '--no-renames', '--name-status', state['old'], sha,
+                  '--', 'docs/upstream-sync/')
+    require(changes == f'A\t{path}' and
+            git(work, 'ls-tree', sha, '--', path).startswith('100644 blob '),
+            'Add exactly one new sync report without changing earlier reports')
+    text = git(work, 'show', f'{sha}:{path}')
+    compare = f"https://github.com/crmne/spotifast/compare/{state['base']}...{state['upstream']}"
+    require(f'({compare})' in text, 'Sync report must link the exact upstream comparison')
+    for title in ('Upstream changes', 'Tumlo integration'):
+        section = re.search(rf'^## {title}\n(.*?)(?=^## |\Z)', text, re.M | re.S)
+        require(section and section[1].strip(), f'Missing sync report section: {title}')
+
+
 def prepare(root, trial):
     name = target(trial)
     root.mkdir(mode=0o700)
@@ -158,6 +173,7 @@ def prepare(root, trial):
     base = git(work, 'merge-base', '--all', main, upstream)
     require(len(base.splitlines()) == 1, 'Ambiguous merge base')
     old = main
+    report = None
     if trial:
         check_trial_rule()
         require(base == upstream, 'Trial requires a current fork')
@@ -174,9 +190,14 @@ def prepare(root, trial):
         doc = git(work, 'show', main + ':' + BASELINE)
         require(f'`crmne/spotifast:main` at `{base}`' in doc, 'Unexpected upstream divergence')
         candidate = old
+        # Pin the filename across repairs, including runs crossing midnight UTC.
+        day = time.strftime('%Y-%m-%d', time.gmtime())
+        report = f'docs/upstream-sync/{day}.md'
+        if git(work, 'ls-tree', main, '--', report):
+            report = f'docs/upstream-sync/{day}-{upstream[:12]}.md'
     git(work, 'checkout', '-q', '--detach', candidate)
     save(root, dict(target=name, old=old, main=main, upstream=upstream, base=base,
-                    recovery=recovery(old), nonce=secrets.token_hex(8), attempts=[]))
+                    recovery=recovery(old), report=report, nonce=secrets.token_hex(8), attempts=[]))
 
 
 def branch(state, index):
@@ -208,6 +229,7 @@ def load(root, trial):
                 'Trial must be a sibling with the same tree')
     else:
         validate_replay(work, state, sha)
+        validate_report(work, state, sha)
     return work, state, sha
 
 
