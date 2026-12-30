@@ -43,6 +43,9 @@ impl Cache {
 struct Change {
     saved: bool,
     item: SavedTrack,
+    /// Break ties when several saves land in the same clock tick.
+    #[serde(default)]
+    save_order: u64,
     confirmed: bool,
     /// Only a refresh started after the write can retire its optimistic state.
     #[serde(skip)]
@@ -137,6 +140,7 @@ pub struct LikedSongs {
     server: PagedList<SavedTrack>,
     refresh: Option<Refresh>,
     changes: BTreeMap<String, Change>,
+    save_order: u64,
     refreshed_at: i64,
     saved_through: Option<u32>,
     synced: Option<Synced>,
@@ -163,6 +167,7 @@ impl LikedSongs {
             0
         };
         for (uri, change) in cache.changes {
+            self.save_order = self.save_order.max(change.save_order);
             self.changes.entry(uri).or_insert(change);
         }
         self.saved_through = Some(self.server.next_offset.unwrap_or(cache.total));
@@ -534,11 +539,13 @@ impl LikedSongs {
                     false,
                 )
             });
+        self.save_order = self.save_order.saturating_add(1);
         self.changes.insert(
             uri,
             Change {
                 saved,
                 item,
+                save_order: self.save_order,
                 confirmed: false,
                 confirmed_generation: self.generation,
                 server_origin,
@@ -645,7 +652,7 @@ impl LikedSongs {
             });
             match (change.saved, position) {
                 (true, None) => {
-                    additions.push(change.item.clone());
+                    additions.push(change);
                     counted.push(true);
                 }
                 (false, Some(position)) => {
@@ -656,7 +663,9 @@ impl LikedSongs {
             }
         }
         removed.sort_unstable();
-        additions.sort_by(|a, b| b.added_at.cmp(&a.added_at));
+        additions.sort_by_cached_key(|change| {
+            std::cmp::Reverse((track_timestamp(&change.item), change.save_order))
+        });
         let shift = Shift {
             added: additions.len() as u32,
             removed,
@@ -673,7 +682,10 @@ impl LikedSongs {
             kept
         };
         let mut items = kept(0, &self.server.items);
-        items.splice(0..0, additions);
+        items.splice(
+            0..0,
+            additions.into_iter().map(|change| change.item.clone()),
+        );
         let windows = self
             .server
             .windows
@@ -797,6 +809,25 @@ mod tests {
             },
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn simultaneous_likes_show_the_last_selection_first() {
+        let mut songs = LikedSongs::default();
+        for n in [2, 1, 3] {
+            let track = item(n).track;
+            songs.change(track.uri.clone(), true, track);
+        }
+        for change in songs.changes.values_mut() {
+            change.item.added_at = Some("2026-09-09T10:00:00Z".into());
+        }
+        let shown = songs.shown();
+        let names: Vec<_> = shown
+            .items
+            .iter()
+            .map(|row| row.track.name.as_str())
+            .collect();
+        assert_eq!(names, ["Song 3", "Song 1", "Song 2"]);
     }
 
     fn page(offset: u32, count: u32, total: u32) -> Page<SavedTrack> {
