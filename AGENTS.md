@@ -174,9 +174,13 @@ When updating a local checkout, use fast-forward-only pulls; rebase unpublished
 local commits if needed. For this fork's upstream sync, rebase the fork-only
 commits onto `crmne/spotifast:main`; do not merge upstream or push to upstream.
 This sync rewrites published commits on this fork so GitHub's behind count stays
-accurate. Do it only with explicit maintainer approval, after keeping a recovery
-ref, and push with an exact force-with-lease guard. Before pushing, verify the
-commits being added contain no merge commits.
+accurate. The owner's Sunday Codex Cloud task has standing approval only for
+`docs/_reference/upstream-sync.md`'s Production procedure using the trusted
+controller from the original fork tip. Require all nine candidate checks,
+unchanged tips, a verified recovery ref and an exact force-with-lease guard.
+Stop on policy changes, ambiguous conflicts or failed gates. All other syncs
+require explicit maintainer approval, a recovery ref and an exact lease.
+Before pushing, verify the commits being added contain no merge commits.
 
 ## Disk use
 

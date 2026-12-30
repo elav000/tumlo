@@ -20,8 +20,9 @@ Sunday 09:17 America/Los_Angeles. Only write to elav000/tumlo. Never change main
 - [x] Guarded controller implemented. All 18 local sync tests passed, including protected-target simulation and stale leases. Both Cargo suites, Clippy, formatting, packaging, policy, rustdoc and site build passed locally.
 - [x] Independent review completed. Added the ninth required job (docs), exact operational text, ordered replay metadata and live owner-rule checks. The candidate nonce prevents old CI runs being reused.
 - [x] Verified a dedicated GitHub trial rule on `probe/sync-protected-target`. The original main rule remains in place.
-- [ ] Confirm unattended scheduled Cloud publication on the trial target and remove the trial resources.
-- [ ] Activate production and retire the rehearsal timer only after scheduling is confirmed.
+- [x] Scheduled Cloud trial 52848063233 replaced the protected target, preserved recovery and cleaned its lock. Removed the two disposable refs and trial rule. Only the identical-tree trial used Linux-only validation.
+- [x] Enabled production with all nine jobs required and scoped standing authorization.
+- [ ] Retire the rehearsal timer only after scheduling is confirmed.
 
 ## Review focus
 

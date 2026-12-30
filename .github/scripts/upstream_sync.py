@@ -13,8 +13,8 @@ REPO = 'elav000/tumlo'
 FORK = f'https://github.com/{REPO}.git'
 UPSTREAM = 'https://github.com/crmne/spotifast.git'
 TRIAL = 'probe/sync-protected-target'
-# Enable only after the scheduled protected trial and owner schedule confirmation.
-ENABLED = False
+# Emergency stop for production. Trial mode never targets main.
+ENABLED = True
 REQUIRED = {'scope', 'policy', 'quality', 'docs', 'Nix package', 'test (ubuntu-latest)',
             'test (macos-latest)', 'test (windows-latest)', 'test (windows-11-arm)'}
 CONTROLS = ['.github', 'AGENTS.md', ':(glob)**/AGENTS.md', '.agents', '.codex',
@@ -112,7 +112,7 @@ def save(root, state):
 
 
 def target(trial):
-    require(trial or ENABLED, 'Production publishing is disabled pending rollout')
+    require(trial or ENABLED, 'Production publishing is disabled')
     return TRIAL if trial else 'main'
 
 

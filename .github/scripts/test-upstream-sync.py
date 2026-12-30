@@ -106,7 +106,7 @@ class Repositories(unittest.TestCase):
         git(self.src, 'add', '.')
         self.new = self.commit('upstream')
         git(self.src, 'push', '-q', str(self.up), 'HEAD:main')
-        mock = patch.multiple(sync, FORK=str(self.fork), UPSTREAM=str(self.up), ENABLED=True)
+        mock = patch.multiple(sync, FORK=str(self.fork), UPSTREAM=str(self.up))
         mock.start()
         self.addCleanup(mock.stop)
         wait = patch.object(sync, 'wait_ci', return_value='test-run')

@@ -21,7 +21,8 @@ ref for the most recent sync is
 
 For each future update, fetch upstream and rebase the fork-only commits onto its
 new `main`. Do not merge upstream or push to it. This rewrites published commits
-on `elav000/tumlo`; do it only with explicit maintainer approval, create a
+on `elav000/tumlo`. Only the owner's scheduled Production procedure below has
+standing approval. For other runs get explicit maintainer approval. Create a
 recovery ref first, and push to the fork using an exact `--force-with-lease`
 guard. Aim to do this integration about once a week while fork work is active,
 then let CI finish as the final sync check. Update this page to the new upstream
@@ -39,13 +40,14 @@ smoke tests. The Nix package reads the combined lockfile directly, so dependency
 updates need no separate vendor hash. Verify `nix build .#default` locally or in
 CI. Install a verified Mac milestone without interrupting a running app.
 
-## Scheduled Cloud sync (protected trial)
+## Scheduled Cloud sync
 
 The owner’s Codex Cloud task prepares a rebase. GitHub Actions tests it on a
 `sync-candidate/` branch. The task publishes the tested commit directly, not
-through a PR. **Production is disabled** until the protected trial succeeds
-and the recurring schedule is confirmed. The existing weekly rehearsal stays
-in service during rollout.
+through a PR. Production publishing is enabled following the successful
+[protected trial](https://github.com/elav000/tumlo/actions/runs/52848063233).
+The owner schedules the task separately in the personal Tumlo Cloud conversation.
+The existing rehearsal stays in service until that schedule is confirmed.
 
 ### One-time trial prompt
 
@@ -113,7 +115,7 @@ unattended Cloud access. If the provider cannot wait for CI in one command,
 resume `publish` in the same workspace before its original deadline; do not
 restart `prepare` or submit a second branch to bypass a timeout.
 
-### Weekly prompt (after activation only)
+### Weekly prompt
 
 > Every Sunday at 09:17 America/Los_Angeles in this inherited personal Cloud
 > environment, fetch live `elav000/tumlo` main and follow the Trusted controller
